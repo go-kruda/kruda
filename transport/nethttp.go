@@ -261,17 +261,6 @@ func (r *netHTTPRequest) AllQuery() map[string]string {
 	return m
 }
 
-// trimSpace trims leading and trailing spaces from a string without importing strings.
-func trimSpace(s string) string {
-	for len(s) > 0 && s[0] == ' ' {
-		s = s[1:]
-	}
-	for len(s) > 0 && s[len(s)-1] == ' ' {
-		s = s[:len(s)-1]
-	}
-	return s
-}
-
 // stripPort removes the port suffix from a host:port address.
 // Handles IPv6 bracket notation (e.g. "[::1]:8080" → "::1").
 // Returns the input unchanged if no port is found.

@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"sync"
 
 	"github.com/go-kruda/kruda/transport"
 )
@@ -17,15 +16,12 @@ import (
 
 // Transport is a stub on unsupported platforms.
 type Transport struct {
-	ready    chan struct{}
-	shutdown chan struct{}
-	wg       sync.WaitGroup
-	config   WingConfig
+	config WingConfig
 }
 
 // NewWingTransport returns a stub Transport that errors on Listen.
 func NewWingTransport(cfg WingConfig) *Transport {
-	return &Transport{ready: make(chan struct{}), config: cfg}
+	return &Transport{config: cfg}
 }
 
 // ListenAndServe always returns an error on this platform — Wing requires

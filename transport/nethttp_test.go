@@ -61,23 +61,6 @@ func TestStripPort_IPv6UnclosedBracket(t *testing.T) {
 	}
 }
 
-// trimSpace tests
-
-func TestTrimSpace(t *testing.T) {
-	tests := []struct{ in, want string }{
-		{"hello", "hello"},
-		{" hello ", "hello"},
-		{"  spaced  ", "spaced"},
-		{"", ""},
-		{"   ", ""},
-	}
-	for _, tt := range tests {
-		if got := trimSpace(tt.in); got != tt.want {
-			t.Errorf("trimSpace(%q) = %q, want %q", tt.in, got, tt.want)
-		}
-	}
-}
-
 // RemoteAddr tests
 
 func TestRemoteAddr_NoTrustProxy(t *testing.T) {

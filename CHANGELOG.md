@@ -3,6 +3,33 @@
 All notable changes to Kruda are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.2] — 2026-11-29
+
+### Check before upgrading
+
+- Use non-negative values for `*_BODY_LIMIT` and `*_HEADER_LIMIT` with
+  `WithEnvPrefix`. A negative value now leaves the configured limit in place.
+- With `WithPathTraversal` or `WithSecurity`, invalid leading backslash
+  prefixes return HTTP 400 across transports. Null bytes are removed after
+  decoding and before route matching.
+
+### Security
+
+- Opt-in path normalization (`WithPathTraversal`, `WithSecurity`) let
+  leading-backslash paths such as `/\\evil` reach routes and handlers on
+  FastHTTP, net/http and `App.ServeHTTP`, because it only ran for paths
+  containing `.` or `%`; the v1.9.1 prefix check sat behind the same gate.
+  An app that builds a redirect from the request path could be sent to
+  another host. Every transport now checks paths containing `.`, `%`, `\`
+  or a NUL byte, and Wing sends the path error before selecting a static
+  response. ([GHSA-5j6j-q7v8-365g](https://github.com/go-kruda/kruda/security/advisories/GHSA-5j6j-q7v8-365g))
+
+### Fixed
+
+- Keep the existing body and header limits when their environment values
+  are negative, overflow during unit conversion, or exceed the platform's
+  `int` range.
+
 ## [1.9.1] — 2026-11-29
 
 ### Check before upgrading
@@ -21,7 +48,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and converting to `int`. Out-of-range values previously could wrap and
   apply a different limit. ([#257](https://github.com/go-kruda/kruda/pull/257))
 - Reject malformed prefixes during opt-in request path normalization.
-  Previously those prefixes could reach route matching after normalization.
+  This check applied to requests that reached the path normalizer.
   ([#257](https://github.com/go-kruda/kruda/pull/257))
 
 ## [1.9.0] — 2026-11-26

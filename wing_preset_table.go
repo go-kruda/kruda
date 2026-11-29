@@ -230,7 +230,7 @@ func NewPresetTable(routes map[string]Preset, def Preset) PresetTable {
 		}
 		if !isDynamic(path) {
 			f.path = path
-			f.pathClean = !containsDotPercent(path)
+			f.pathClean = !pathNeedsCleaning(path)
 		}
 		ft.methodFor(method).add(path, f)
 	}
@@ -266,10 +266,13 @@ func (ft *PresetTable) methodFor(method string) *methodPresets {
 // Lookup returns the Preset for the given method and path, or the default.
 // Zero allocation.
 func (ft *PresetTable) Lookup(method, path string) Preset {
-	if ft.cleanPaths && containsDotPercent(path) {
-		if p, err := cleanPath(path); err == nil {
-			path = p
+	if ft.cleanPaths && pathNeedsCleaning(path) {
+		cleaned, err := cleanPath(path)
+		if err != nil {
+			// Let the application send its path error before any static response.
+			return Preset{Dispatch: Inline}
 		}
+		path = cleaned
 	}
 	idx := methodIdx(method)
 	var mp *methodPresets

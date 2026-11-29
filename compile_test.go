@@ -125,9 +125,9 @@ func TestBuildChain_NoMiddleware(t *testing.T) {
 	}
 }
 
-// --- containsDotPercent ---
+// --- pathNeedsCleaning ---
 
-func TestContainsDotPercent(t *testing.T) {
+func TestPathNeedsCleaning(t *testing.T) {
 	tests := []struct {
 		input string
 		want  bool
@@ -138,16 +138,18 @@ func TestContainsDotPercent(t *testing.T) {
 		{"", false},
 		{".", true},
 		{"%", true},
+		{"\\", true},
+		{"\x00", true},
 	}
 	for _, tt := range tests {
-		got := containsDotPercent(tt.input)
+		got := pathNeedsCleaning(tt.input)
 		if got != tt.want {
-			t.Errorf("containsDotPercent(%q) = %v, want %v", tt.input, got, tt.want)
+			t.Errorf("pathNeedsCleaning(%q) = %v, want %v", tt.input, got, tt.want)
 		}
 	}
 }
 
-func TestContainsDotPercent_Boost3(t *testing.T) {
+func TestPathNeedsCleaning_Boost3(t *testing.T) {
 	// Additional edge cases beyond the basic table above.
 	tests := []struct {
 		input string
@@ -161,8 +163,8 @@ func TestContainsDotPercent_Boost3(t *testing.T) {
 		{"/path.with.dots", true},
 	}
 	for _, tt := range tests {
-		if got := containsDotPercent(tt.input); got != tt.want {
-			t.Errorf("containsDotPercent(%q) = %v, want %v", tt.input, got, tt.want)
+		if got := pathNeedsCleaning(tt.input); got != tt.want {
+			t.Errorf("pathNeedsCleaning(%q) = %v, want %v", tt.input, got, tt.want)
 		}
 	}
 }

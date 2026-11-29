@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +45,71 @@ func TestTransportSmoke_NetHTTP(t *testing.T) {
 		defer shutdown()
 		requireSmokeGet(t, "http://"+addr+"/ping", "pong")
 	})
+}
+
+func TestTransportPathNormalization(t *testing.T) {
+	newApp := func(option Option) *App {
+		app := New(option, WithPathTraversal())
+		app.Get("/ready", func(c *Ctx) error { return c.Text(c.Path()) }, Plaintext)
+		app.Get("/:sample", func(c *Ctx) error { return c.Text("fixture") }, StaticText(200, "text/plain", "fixture"))
+		app.Compile()
+		return app
+	}
+	check := func(t *testing.T, addr string) {
+		t.Helper()
+		client := &http.Client{Timeout: 2 * time.Second}
+		defer client.CloseIdleConnections()
+		for _, tc := range []struct {
+			name, path string
+			status     int
+		}{
+			{"plain path", "/ready", http.StatusOK},
+			{"null byte normalized", "/ready" + string(rune(0)), http.StatusOK},
+			{"invalid prefix", "/" + string(rune('\\')), http.StatusBadRequest},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				endpoint := url.URL{Scheme: "http", Host: addr, Path: tc.path}
+				resp, err := client.Get(endpoint.String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if resp.StatusCode != tc.status {
+					t.Fatalf("status = %d, want %d", resp.StatusCode, tc.status)
+				}
+				if tc.status == http.StatusOK && string(body) != "/ready" {
+					t.Errorf("handler path = %q, want /ready", body)
+				}
+			})
+		}
+	}
+	t.Run("mounted nethttp", func(t *testing.T) {
+		srv := httptest.NewServer(newApp(NetHTTP()))
+		defer srv.Close()
+		check(t, srv.Listener.Addr().String())
+	})
+	for _, backend := range []struct {
+		name   string
+		option Option
+	}{
+		{"nethttp", NetHTTP()},
+		{"fasthttp", FastHTTP()},
+		{"wing", Wing()},
+	} {
+		t.Run(backend.name, func(t *testing.T) {
+			app := newApp(backend.option)
+			if app.transportType != backend.name {
+				t.Skipf("%s transport unavailable (selected %s)", backend.name, app.transportType)
+			}
+			addr, shutdown := startSmokeApp(t, app, "/ready")
+			defer shutdown()
+			check(t, addr)
+		})
+	}
 }
 
 func TestTransportSecurityHeadersAndCookies_NetHTTP(t *testing.T) {

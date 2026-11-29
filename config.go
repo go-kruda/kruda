@@ -366,12 +366,12 @@ func applyEnvConfig(prefix string, cfg *Config) {
 		}
 	}
 	if v := os.Getenv(prefix + "_BODY_LIMIT"); v != "" {
-		if n, err := parseSize(v); err == nil && n >= math.MinInt && n <= math.MaxInt {
+		if n, err := parseSize(v); err == nil && n >= 0 && n <= math.MaxInt {
 			cfg.BodyLimit = int(n)
 		}
 	}
 	if v := os.Getenv(prefix + "_HEADER_LIMIT"); v != "" {
-		if n, err := parseSize(v); err == nil && n >= math.MinInt && n <= math.MaxInt {
+		if n, err := parseSize(v); err == nil && n >= 0 && n <= math.MaxInt {
 			cfg.HeaderLimit = int(n)
 		}
 	}

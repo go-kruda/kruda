@@ -192,7 +192,7 @@ func (t *Transport) SetRoutePreset(method, path string, preset any) {
 		return
 	}
 	f.path = path
-	f.pathClean = !containsDotPercent(path)
+	f.pathClean = !pathNeedsCleaning(path)
 	t.config.Presets[method+" "+path] = f
 }
 
@@ -503,7 +503,7 @@ func (w *worker) serveRoute(resp *wingResponse, req *wingRequest, f Preset) {
 		resp.setStatic(f.StaticResponse, f.staticClose)
 		return
 	}
-	if len(f.handlers) > 0 && (f.pathClean || (f.path == "" && !containsDotPercent(req.path))) {
+	if len(f.handlers) > 0 && ((f.pathClean && req.path == f.path) || (f.path == "" && !pathNeedsCleaning(req.path))) {
 		if len(f.handlers) == 1 {
 			if h, ok := w.handler.(wingFastSingleHandler); ok && h.serveWingSingleHandler(resp, req, f.handlers[0]) {
 				return

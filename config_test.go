@@ -167,26 +167,25 @@ func TestApplyEnvConfigInvalidValues(t *testing.T) {
 }
 
 func TestApplyEnvConfigSizeLimits(t *testing.T) {
-	app := New(WithBodyLimit(1024), WithHeaderLimit(256))
-	setLimits := func(value string) {
-		t.Setenv("SIZE_BODY_LIMIT", value)
-		t.Setenv("SIZE_HEADER_LIMIT", value)
-		WithEnvPrefix("SIZE")(app)
-	}
-
-	setLimits(strconv.Itoa(math.MaxInt))
-	if app.config.BodyLimit != math.MaxInt || app.config.HeaderLimit != math.MaxInt {
-		t.Fatalf("size limits = (%d, %d), want both %d", app.config.BodyLimit, app.config.HeaderLimit, math.MaxInt)
-	}
-
-	setLimits(strconv.FormatUint(uint64(math.MaxInt)+1, 10))
-	if app.config.BodyLimit != math.MaxInt || app.config.HeaderLimit != math.MaxInt {
-		t.Errorf("size limits = (%d, %d), want previous limits of %d", app.config.BodyLimit, app.config.HeaderLimit, math.MaxInt)
-	}
-
-	setLimits("8589934592GB")
-	if app.config.BodyLimit != math.MaxInt || app.config.HeaderLimit != math.MaxInt {
-		t.Errorf("size limits = (%d, %d), want previous limits of %d", app.config.BodyLimit, app.config.HeaderLimit, math.MaxInt)
+	for _, tc := range []struct {
+		name, value  string
+		body, header int
+	}{
+		{"bytes with units", "16KB", 16 * 1024, 16 * 1024},
+		{"zero", "0", 0, 0},
+		{"negative", "-1", 1024, 256},
+		{"negative with units", "-1KB", 1024, 256},
+		{"outside int range", strconv.FormatUint(uint64(math.MaxInt)+1, 10), 1024, 256},
+		{"overflow after scaling", "8589934592GB", 1024, 256},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("SIZE_BODY_LIMIT", tc.value)
+			t.Setenv("SIZE_HEADER_LIMIT", tc.value)
+			app := New(WithBodyLimit(1024), WithHeaderLimit(256), WithEnvPrefix("SIZE"))
+			if app.config.BodyLimit != tc.body || app.config.HeaderLimit != tc.header {
+				t.Errorf("size limits = (%d, %d), want (%d, %d)", app.config.BodyLimit, app.config.HeaderLimit, tc.body, tc.header)
+			}
+		})
 	}
 }
 

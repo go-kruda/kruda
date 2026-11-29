@@ -3,6 +3,24 @@
 All notable changes to Kruda are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Check before upgrading
+
+- Use non-negative values for `*_BODY_LIMIT` and `*_HEADER_LIMIT` with
+  `WithEnvPrefix`. A negative value now leaves the configured limit in place.
+- With `WithPathTraversal` or `WithSecurity`, invalid leading backslash
+  prefixes return HTTP 400 across transports. Null bytes are removed after
+  decoding and before route matching.
+
+### Fixed
+
+- Apply opt-in path checks to paths containing backslashes or null bytes.
+  Wing sends the path error before selecting a static response.
+- Keep the existing body and header limits when their environment values
+  are negative, overflow during unit conversion, or exceed the platform's
+  `int` range.
+
 ## [1.9.1] — 2026-11-29
 
 ### Check before upgrading
@@ -21,7 +39,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and converting to `int`. Out-of-range values previously could wrap and
   apply a different limit. ([#257](https://github.com/go-kruda/kruda/pull/257))
 - Reject malformed prefixes during opt-in request path normalization.
-  Previously those prefixes could reach route matching after normalization.
+  This check applied to requests that reached the path normalizer.
   ([#257](https://github.com/go-kruda/kruda/pull/257))
 
 ## [1.9.0] — 2026-11-26

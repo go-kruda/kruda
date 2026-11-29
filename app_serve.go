@@ -9,10 +9,10 @@ import (
 	"github.com/go-kruda/kruda/transport"
 )
 
-// containsDotPercent checks if path contains . or % using a fast byte scan.
-func containsDotPercent(s string) bool {
+func pathNeedsCleaning(s string) bool {
 	for i := 0; i < len(s); i++ {
-		if s[i] == '.' || s[i] == '%' {
+		switch s[i] {
+		case '.', '%', '\\', 0:
 			return true
 		}
 	}
@@ -109,7 +109,7 @@ func (app *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Path traversal prevention (opt-in via WithPathTraversal or WithSecurity).
 	// Errors goto response so OnResponse hooks still fire (matches the
 	// "always runs" guarantee documented below).
-	if app.config.PathTraversal && len(c.path) > 1 && containsDotPercent(c.path) {
+	if app.config.PathTraversal && pathNeedsCleaning(c.path) {
 		cleaned, err := cleanPath(c.path)
 		if err != nil {
 			app.handleError(c, NewError(400, "bad request: "+err.Error()))
@@ -262,11 +262,10 @@ func (app *App) serveKruda(w transport.ResponseWriter, r transport.Request, rout
 		c.cleanup()
 		app.ctxPool.Put(c)
 	}()
-	// Path traversal prevention. Mirrors ServeHTTP: fast-path skip when path
-	// has no '.' or '%' to clean; on error route through handleError so
+	// Path traversal prevention. Route errors through handleError so
 	// OnError hooks + slog + custom ErrorHandler all fire; goto response so
 	// OnResponse hooks still run (matches the "always runs" guarantee).
-	if !pathAlreadyClean && app.config.PathTraversal && len(c.path) > 1 && containsDotPercent(c.path) {
+	if !pathAlreadyClean && app.config.PathTraversal && pathNeedsCleaning(c.path) {
 		cleaned, err := cleanPath(c.path)
 		if err != nil {
 			app.handleError(c, NewError(400, "bad request: "+err.Error()))

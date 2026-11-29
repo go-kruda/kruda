@@ -89,7 +89,7 @@ func (app *App) ServeFast(ctx *fasthttp.RequestCtx) {
 	path := unsafe.String(unsafe.SliceData(pathBytes), len(pathBytes))
 	if path == "" {
 		c.path = "/"
-	} else if app.config.PathTraversal && len(path) > 1 && containsDotPercent(path) {
+	} else if app.config.PathTraversal && pathNeedsCleaning(path) {
 		cleaned, err := cleanPath(path)
 		if err != nil {
 			ctx.SetStatusCode(400)

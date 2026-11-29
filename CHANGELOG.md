@@ -3,7 +3,7 @@
 All notable changes to Kruda are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.9.2] — 2026-11-29
 
 ### Check before upgrading
 
@@ -13,10 +13,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   prefixes return HTTP 400 across transports. Null bytes are removed after
   decoding and before route matching.
 
+### Security
+
+- Opt-in path normalization (`WithPathTraversal`, `WithSecurity`) let
+  leading-backslash paths such as `/\\evil` reach routes and handlers on
+  FastHTTP, net/http and `App.ServeHTTP`, because it only ran for paths
+  containing `.` or `%`; the v1.9.1 prefix check sat behind the same gate.
+  An app that builds a redirect from the request path could be sent to
+  another host. Every transport now checks paths containing `.`, `%`, `\`
+  or a NUL byte, and Wing sends the path error before selecting a static
+  response. ([GHSA-5j6j-q7v8-365g](https://github.com/go-kruda/kruda/security/advisories/GHSA-5j6j-q7v8-365g))
+
 ### Fixed
 
-- Apply opt-in path checks to paths containing backslashes or null bytes.
-  Wing sends the path error before selecting a static response.
 - Keep the existing body and header limits when their environment values
   are negative, overflow during unit conversion, or exceed the platform's
   `int` range.

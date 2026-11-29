@@ -899,16 +899,6 @@ func isValidTokenName(name []byte) bool {
 	return true
 }
 
-// containsCRLF returns true if b contains any bare CR or LF character.
-func containsCRLF(b []byte) bool {
-	for _, c := range b {
-		if c == '\r' || c == '\n' {
-			return true
-		}
-	}
-	return false
-}
-
 // hasInvalidHeaderValueByte reports whether b contains a byte that
 // net/http's textproto reader rejects in a header value: any CTL byte
 // (0x00-0x1F, 0x7F) other than HTAB (0x09). SP, VCHAR, and obs-text

@@ -886,17 +886,6 @@ func TestParseHTTPRequest_TokenTableHelpers(t *testing.T) {
 		t.Error("header with null byte should not be valid token")
 	}
 
-	// containsCRLF tests.
-	if containsCRLF([]byte("normal value")) {
-		t.Error("normal value should not contain CRLF")
-	}
-	if !containsCRLF([]byte("has\rnewline")) {
-		t.Error("value with CR should be detected")
-	}
-	if !containsCRLF([]byte("has\nnewline")) {
-		t.Error("value with LF should be detected")
-	}
-
 	// isAllDigits tests.
 	if !isAllDigits([]byte("12345")) {
 		t.Error("12345 should be all digits")
@@ -1604,10 +1593,7 @@ func TestPipelining_HTTP10DefaultClose(t *testing.T) {
 // These test specific code paths in parseHTTPRequest that were
 // not covered by the pipelining suite above.
 
-// TestParser_BareLFAsHeaderLineTerminator tests that a bare LF (without
-// preceding CR) as a header line terminator is rejected. This exercises
-// lines 98-101 in http.go which is a DIFFERENT code path from the
-// containsCRLF() check on header values (line 135).
+// TestParser_BareLFAsHeaderLineTerminator rejects a header line without CRLF.
 func TestParser_BareLFAsHeaderLineTerminator(t *testing.T) {
 	// Header line terminated by \n instead of \r\n.
 	raw := "GET / HTTP/1.1\r\nHost: localhost\nAccept: text/html\r\n\r\n"

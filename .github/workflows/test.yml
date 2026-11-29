@@ -42,11 +42,12 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD)
+          files=$(git diff --name-only --no-renames "${{ github.event.pull_request.base.sha }}" HEAD)
           printf '%s\n' "$files"
-          # Tests read docs/guide and friends, and check-docs scans them, so only
-          # the docs site's build files are left out.
-          if printf '%s\n' "$files" | grep -qvE '^(bench/|examples/|docs/\.vitepress/|docs/public/|docs/package\.json$|docs/package-lock\.json$|\.github/dependabot\.yml$|LICENSE$)'; then
+          # The upload documentation test scans tracked Go, Markdown and templates.
+          # Docs checks also read module files, and examples are part of CI.
+          if grep -qE '\.(go|md|tmpl)$|(^|/)go\.mod$' <<< "$files" ||
+             grep -qvE '^(bench/|docs/\.vitepress/|docs/public/|docs/package\.json$|docs/package-lock\.json$|\.github/dependabot\.yml$|LICENSE$)' <<< "$files"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"

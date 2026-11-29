@@ -3,6 +3,27 @@
 All notable changes to Kruda are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.1] — 2026-11-29
+
+### Check before upgrading
+
+- Check `*_BODY_LIMIT` and `*_HEADER_LIMIT` where you use `WithEnvPrefix`.
+  A size that overflows after unit conversion or cannot fit the platform's
+  `int` now leaves the configured limit in place. Use a size that fits the
+  deployment architecture.
+- Check request paths if you use `WithPathTraversal` or `WithSecurity`. If
+  normalization produces a path beginning with a backslash or a slash
+  followed by a backslash, Kruda returns HTTP 400. Use forward-slash paths.
+
+### Fixed
+
+- Validate environment body and header limits before scaling KB, MB or GB
+  and converting to `int`. Out-of-range values previously could wrap and
+  apply a different limit. ([#257](https://github.com/go-kruda/kruda/pull/257))
+- Reject malformed prefixes during opt-in request path normalization.
+  Previously those prefixes could reach route matching after normalization.
+  ([#257](https://github.com/go-kruda/kruda/pull/257))
+
 ## [1.9.0] — 2026-11-26
 
 ### Added

@@ -75,10 +75,14 @@ golangci-lint run --build-tags kruda_stdjson
 ok "golangci-lint clean (v$have_major, matching .golangci.yml)"
 
 section "tests (host platform)"
-go test -race -tags kruda_stdjson ./...
+# The Wing performance guard runs apart from -race with CI's floor, as in
+# .github/workflows/test.yml: under -race it measures the race detector.
+go test -race -tags kruda_stdjson -skip '^TestPlaintextPerformanceGuard$' ./...
 ok "stdlib JSON tests passed"
-go test -race ./...
+go test -race -skip '^TestPlaintextPerformanceGuard$' ./...
 ok "default JSON engine tests passed"
+CI=true go test -tags kruda_stdjson -run '^TestPlaintextPerformanceGuard$' -count=3 .
+ok "Wing performance guard passed (skips off Linux)"
 
 section "standalone module tests"
 scripts/test-standalone-modules.sh

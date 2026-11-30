@@ -41,6 +41,14 @@ green_runs() {
   gh run list --workflow "$1" --branch main --commit "$SHA" --status success \
     --limit 1 --json databaseId --jq length
 }
+# Release tests run on the kruda-trusted org runners, which take only the
+# test.yml refs this group allowlists; anything else stays queued forever.
+ALLOW_PREFIX=go-kruda/kruda/.github/workflows/test.yml@
+allowlist() {
+  gh api orgs/go-kruda/actions/runner-groups --jq \
+    '.runner_groups[] | select(.name == "kruda-trusted") | if .restricted_to_workflows then .selected_workflows[] else "*" end'
+}
+allowed() { grep -qxF -e '*' -e "$ALLOW_PREFIX$1" <<<"$2"; }
 # A dead connection must fail instead of hanging: ssh keepalive, and abort a stalled https transfer.
 export GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-ssh -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3}
 git_net() { git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 "$@"; }
@@ -65,6 +73,12 @@ for wf in test.yml benchmark.yml; do
   ((n >= 1)) || fail "no successful $wf run on main for $SHA yet; wait, then rerun"
   ok "$wf succeeded"
 done
+
+section "runner allowlist"
+ALLOW=$(allowlist) || fail "cannot read the kruda-trusted runner group; gh needs the admin:org scope"
+[[ -n $ALLOW ]] || fail "org runner group kruda-trusted not found"
+allowed "$SHA" "$ALLOW" || fail "add $ALLOW_PREFIX$SHA to the kruda-trusted runner group, then rerun"
+ok "kruda-trusted allows test.yml@$SHA"
 
 section "nested modules"
 TAGS=()
@@ -131,6 +145,19 @@ fi
 # so the core tag goes alone or release.yml never runs.
 git_net push origin "refs/tags/$CORE"
 ok "pushed $CORE on its own"
+
+section "runner allowlist for $CORE"
+# GitHub accepts a tag ref in the allowlist only once the tag exists.
+if ! allowed "refs/tags/$CORE" "$(allowlist)"; then
+  echo "  add ${ALLOW_PREFIX}refs/tags/$CORE to kruda-trusted now; release tests wait for it"
+  for _ in $(seq 1 "${TAG_RELEASE_ALLOW_WAIT:-60}"); do
+    sleep "${TAG_RELEASE_POLL:-10}"
+    allowed "refs/tags/$CORE" "$(allowlist)" && break
+  done
+  allowed "refs/tags/$CORE" "$(allowlist)" ||
+    fail "kruda-trusted still lacks test.yml@refs/tags/$CORE; add it, then cancel and rerun release.yml"
+fi
+ok "kruda-trusted allows test.yml@refs/tags/$CORE"
 
 section "release.yml"
 RUN=""

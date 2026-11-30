@@ -24,6 +24,8 @@ case "$1 $2" in
         echo "${FAKE_GREEN:-1}" ;;
       release.yml) echo "${FAKE_RUN_ID:-}" ;;
     esac ;;
+  "api orgs/go-kruda/actions/runner-groups")
+    printf '%s\n' "${FAKE_ALLOW-*}" ;;
   "run watch") exit "${FAKE_WATCH_EXIT:-0}" ;;
   "release view") echo "${FAKE_AUTHOR:-github-actions[bot]}" ;;
   *) echo "unexpected: gh $*" >&2; exit 2 ;;
@@ -34,7 +36,7 @@ cat >"$TMP/bin/curl" <<'EOF'
 echo "{\"Version\":\"x\",\"Origin\":{\"VCS\":\"git\",\"Hash\":\"$(git -C "$FAKE_ORIGIN" rev-parse main)\"}}"
 EOF
 chmod +x "$TMP/bin/gh" "$TMP/bin/curl"
-export PATH="$TMP/bin:$PATH" TAG_RELEASE_POLL=0 TAG_RELEASE_WAIT=2
+export PATH="$TMP/bin:$PATH" TAG_RELEASE_POLL=0 TAG_RELEASE_WAIT=2 TAG_RELEASE_ALLOW_WAIT=2
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 
 export FAKE_ORIGIN="$TMP/origin.git"
@@ -81,6 +83,13 @@ check "refuses to tag before main is green"
 
 FAKE_GH_FAIL=1 expect_fail "gh run list failed for test.yml" v1.0.1
 check "reports a GitHub API failure as an error, not as red CI"
+
+P=go-kruda/kruda/.github/workflows/test.yml@
+FAKE_ALLOW="${P}refs/heads/main" expect_fail "add ${P}$(git rev-parse HEAD) to the kruda-trusted" v1.0.1
+check "refuses to tag a commit the release runners will not run"
+
+FAKE_ALLOW="" expect_fail "kruda-trusted not found" v1.0.1
+check "refuses when the runner group is missing"
 
 FAKE_VULN=1 expect_fail "release security scan failed" v1.0.1
 check "refuses to tag when the release security scan fails"
@@ -130,5 +139,12 @@ FAKE_RUN_ID=8 run v1.0.3 --push || { cat "$TMP/out"; die "push run failed"; }
 grep -q "proxy serves every tag" "$TMP/out" || die "push run did not verify the proxy"
 [[ $(git -C "$FAKE_ORIGIN" rev-parse 'v1.0.3^{commit}') == $(git -C "$FAKE_ORIGIN" rev-parse main) ]] || die "core tag not on main"
 check "full push run tags main and verifies release and proxy"
+
+echo "// a4" >>contrib/a/go.mod
+printf '# Changelog\n\n## [1.0.4]\n' >CHANGELOG.md
+git commit -qam five && git push -q origin main
+FAKE_RUN_ID=9 FAKE_ALLOW="${P}$(git rev-parse HEAD)" expect_fail "lacks test.yml@refs/tags/v1.0.4" v1.0.4 --push
+grep -q "add ${P}refs/tags/v1.0.4 to kruda-trusted now" "$TMP/out" || die "no allowlist instruction"
+check "stops after the push when the tag ref is never allowlisted"
 
 echo "tag-release: $pass checks passed"

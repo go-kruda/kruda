@@ -124,7 +124,7 @@ build_all() {
   fi
 
   (cd "$SCRIPT_DIR/kruda" && GOWORK=off go build "${kruda_tag_args[@]}" -o kruda-bench .)
-  (cd "$SCRIPT_DIR/actix" && cargo build --release)
+  (cd "$SCRIPT_DIR/actix" && cargo build --release --locked)
 }
 
 write_environment() {

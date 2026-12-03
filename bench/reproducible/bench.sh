@@ -149,7 +149,7 @@ build_all() {
         ;;
       actix)
         require_cmd cargo
-        (cd "$SCRIPT_DIR/actix" && cargo build --release)
+        (cd "$SCRIPT_DIR/actix" && cargo build --release --locked)
         ;;
       *)
         echo "unknown framework: $fw" >&2

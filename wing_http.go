@@ -10,6 +10,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -1177,8 +1178,12 @@ func (r *wingRequest) RawQuery() string { return r.query }
 
 func (r *wingRequest) bindingQuery() string { return r.query }
 
+// QueryParam returns the first value for name, with keys and values decoded
+// as url.ParseQuery does. A pair with an invalid escape is skipped, as the
+// net/http transport skips it. Bare tokens without '=' are ignored.
 func (r *wingRequest) QueryParam(name string) string {
 	q := r.query
+	escaped := queryNeedsUnescape(q)
 	for len(q) > 0 {
 		var kv string
 		if i := strings.IndexByte(q, '&'); i >= 0 {
@@ -1188,11 +1193,31 @@ func (r *wingRequest) QueryParam(name string) string {
 			kv = q
 			q = ""
 		}
-		if eq := strings.IndexByte(kv, '='); eq >= 0 && kv[:eq] == name {
-			return kv[eq+1:]
+		eq := strings.IndexByte(kv, '=')
+		if eq < 0 {
+			continue
+		}
+		if !escaped {
+			if kv[:eq] == name {
+				return kv[eq+1:]
+			}
+			continue
+		}
+		key, err := url.QueryUnescape(kv[:eq])
+		if err != nil || key != name {
+			continue
+		}
+		if value, err := url.QueryUnescape(kv[eq+1:]); err == nil {
+			return value
 		}
 	}
 	return ""
+}
+
+// queryNeedsUnescape reports whether a raw query holds '%' or '+', the only
+// bytes url.QueryUnescape changes.
+func queryNeedsUnescape(q string) bool {
+	return strings.IndexByte(q, '%') >= 0 || strings.IndexByte(q, '+') >= 0
 }
 
 // ----------------------------- response adapter -----------------------------

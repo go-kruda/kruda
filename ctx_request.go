@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 )
 
 // Method returns the HTTP method (GET, POST, etc.).
@@ -51,9 +52,10 @@ func (c *Ctx) Query(name string, def ...string) string {
 
 // RawQuery returns the raw query string for single-pass binding, and whether
 // the transport supports it. Only transports whose QueryParam matches the
-// scanner contract report true: first equals-bearing occurrence wins, bare
-// tokens are ignored, and no unescaping is applied. Callers must fall back
-// to per-field Query when ok is false.
+// scanner contract report true: first equals-bearing occurrence wins and
+// bare tokens are ignored. A query holding '%' or '+' reports false, because
+// the scanner does not unescape and Query does. Callers must fall back to
+// per-field Query when ok is false.
 //
 // This is experimental API for generated binders (see cmd/bindgen);
 // its shape may change before any release.
@@ -62,7 +64,8 @@ func (c *Ctx) RawQuery() (raw string, ok bool) {
 		return "", false
 	}
 	if q, bound := c.request.(interface{ bindingQuery() string }); bound {
-		return q.bindingQuery(), true
+		raw = q.bindingQuery()
+		return raw, strings.IndexByte(raw, '%') < 0 && strings.IndexByte(raw, '+') < 0
 	}
 	return "", false
 }

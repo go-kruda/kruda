@@ -3,6 +3,36 @@
 All notable changes to Kruda are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Check before upgrading
+
+- On Wing (the Linux and macOS default), query keys and values are now
+  decoded. Code that decoded `c.Query(...)` itself, or relied on receiving
+  the raw `%XX` or `+` form, now decodes twice or sees different text.
+  FastHTTP and net/http already decoded and do not change.
+
+  | Request on Wing | `c.Query("name")` before | after |
+  |---|---|---|
+  | `?name=a%20b` | `a%20b` | `a b` |
+  | `?name=a+b` | `a+b` | `a b` |
+  | `?name=100%25` | `100%25` | `100%` |
+  | `?na%6De=x` | `""` (key not matched) | `x` |
+  | `?name=%zz&name=ok` | `%zz` | `ok` (invalid pair skipped) |
+  | `?name=plain` | `plain` | `plain` |
+
+### Fixed
+
+- Wing returned query values without percent-decoding, so `c.Query`,
+  typed binding and generated binders saw different text on Wing than on
+  FastHTTP and net/http. Wing now decodes keys and values as
+  `url.ParseQuery` does and skips pairs with an invalid escape.
+  `Ctx.RawQuery` reports `false` for a query containing `%` or `+`, so
+  generated binders, including ones generated before this release, take
+  the decoding per-field path for those requests; plain queries keep the
+  single-pass scanner. Plain lookups stay allocation-free and cost about
+  7 ns more each.
+
 ## [1.9.2] — 2026-11-29
 
 ### Check before upgrading

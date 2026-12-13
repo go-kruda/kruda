@@ -2,13 +2,13 @@
 
 ## Common Build Errors
 
-### `go: requires go >= 1.26.11`
+### `go: requires go >= 1.26.12`
 
-Kruda requires Go 1.26.11+ on the Go 1.26 release line or Go 1.27.4+ on the Go 1.27 release line. Upgrade your Go installation:
+Kruda requires Go 1.26.12+ on the Go 1.26 release line or Go 1.27.5+ on the Go 1.27 release line. Upgrade your Go installation:
 
 ```bash
-go install golang.org/dl/go1.26.11@latest
-go1.26.11 download
+go install golang.org/dl/go1.26.12@latest
+go1.26.12 download
 ```
 
 Or download from [go.dev/dl](https://go.dev/dl/).

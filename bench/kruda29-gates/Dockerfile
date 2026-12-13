@@ -1,4 +1,4 @@
-ARG GO_IMAGE=golang:1.26.11-bookworm
+ARG GO_IMAGE=golang:1.26.12-bookworm
 FROM ${GO_IMAGE}
 
 WORKDIR /src

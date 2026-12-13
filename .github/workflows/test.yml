@@ -75,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go-version: ['1.26.11', 'stable']
+        go-version: ['1.26.12', 'stable']
         os: [ubuntu-latest, macos-latest, windows-2025]
         # One macOS runner; Go stable is covered on Linux and Windows.
         exclude:
@@ -173,7 +173,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: ${{ runner.environment == 'github-hosted' }}
 
       - name: Install revive
@@ -216,7 +216,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go-version: ['1.26.11', 'stable']
+        go-version: ['1.26.12', 'stable']
     steps:
       - name: Skipped, no checked files changed
         if: env.RUN != 'true'
@@ -239,7 +239,7 @@ jobs:
         run: CGO_ENABLED=1 go test -race -count=1 -skip '^TestPlaintextPerformanceGuard$' ./...
 
       - name: Run Wing performance guard
-        if: env.RUN == 'true' && matrix.go-version == '1.26.11'
+        if: env.RUN == 'true' && matrix.go-version == '1.26.12'
         shell: bash
         run: go test -v -tags kruda_stdjson -run '^TestPlaintextPerformanceGuard$' -count=3 .
 
@@ -249,7 +249,7 @@ jobs:
       # amd64 and arm64, so nothing else covers that path — this at least keeps it
       # compiling. Build-only: there is no runner for these.
       - name: Build the Sonic-fallback architectures
-        if: env.RUN == 'true' && matrix.go-version == '1.26.11'
+        if: env.RUN == 'true' && matrix.go-version == '1.26.12'
         shell: bash
         run: |
           for arch in ppc64le s390x riscv64; do

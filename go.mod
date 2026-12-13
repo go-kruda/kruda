@@ -1,6 +1,6 @@
 module github.com/go-kruda/kruda
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/bytedance/sonic v1.15.4

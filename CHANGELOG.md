@@ -3,10 +3,13 @@
 All notable changes to Kruda are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.9.3] — 2026-12-13
 
 ### Check before upgrading
 
+- Build with Go **1.26.12+** on the Go 1.26 release line or **1.27.5+** on the
+  Go 1.27 release line. The `go` directive in every module now requires it;
+  with `GOTOOLCHAIN=auto` the toolchain is downloaded on first build.
 - On Wing (the Linux and macOS default), query keys and values are now
   decoded. Code that decoded `c.Query(...)` itself, or relied on receiving
   the raw `%XX` or `+` form, now decodes twice or sees different text.
@@ -21,6 +24,22 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   | `?name=%zz&name=ok` | `%zz` | `ok` (invalid pair skipped) |
   | `?name=plain` | `plain` | `plain` |
 
+### Security
+
+- Raised the minimum Go version to **1.26.12** on the Go 1.26 release line and
+  **1.27.5** on the Go 1.27 release line, which fix three standard-library
+  advisories that govulncheck reports as reachable from Kruda:
+  GO-2026-7037 (CVE-2026-97048, excessive allocations in media type parsing
+  in `net/http` and `mime/multipart`), GO-2026-7039 (CVE-2026-97049, small
+  field names can pin large `Content-Disposition` headers in memory in
+  `mime/multipart`) and GO-2026-7052 (CVE-2026-97047, excessive CPU in
+  `httputil.ReverseProxy` with many trailers). The new floor applies to
+  modules, templates, examples, benchmarks, documentation, CI, and
+  `kruda validate`.
+- `contrib/observability` requires `golang.org/x/net` v0.64.0 (was v0.60.0),
+  which fixes the same `ReverseProxy` trailer issue (GO-2026-7052) in its
+  copy of the HTTP/2 code.
+
 ### Fixed
 
 - Wing returned query values without percent-decoding, so `c.Query`,
@@ -31,7 +50,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   generated binders, including ones generated before this release, take
   the decoding per-field path for those requests; plain queries keep the
   single-pass scanner. Plain lookups stay allocation-free and cost about
-  7 ns more each.
+  7 ns more each. ([#267](https://github.com/go-kruda/kruda/pull/267))
 
 ## [1.9.2] — 2026-11-29
 

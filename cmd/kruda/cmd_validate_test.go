@@ -37,13 +37,13 @@ func TestParseGoVersion(t *testing.T) {
 		},
 		{
 			name:      "newer secure patch",
-			input:     "go version go1.27.4 linux/amd64",
-			wantMajor: 1, wantMinor: 27, wantPatch: 4, wantOK: true,
+			input:     "go version go1.27.5 linux/amd64",
+			wantMajor: 1, wantMinor: 27, wantPatch: 5, wantOK: true,
 		},
 		{
 			name:      "current secure baseline",
-			input:     "go version go1.26.11 linux/amd64",
-			wantMajor: 1, wantMinor: 26, wantPatch: 11, wantOK: true,
+			input:     "go version go1.26.12 linux/amd64",
+			wantMajor: 1, wantMinor: 26, wantPatch: 12, wantOK: true,
 		},
 		{
 			name:      "invalid string",
@@ -89,10 +89,10 @@ func TestMeetsMinimumGoVersion(t *testing.T) {
 	}{
 		{name: "below minor", major: 1, minor: 24, patch: 99, want: false},
 		{name: "unsupported minor", major: 1, minor: 25, patch: 99, want: false},
-		{name: "below patch", major: 1, minor: 26, patch: 10, want: false},
-		{name: "minimum patch", major: 1, minor: 26, patch: 11, want: true},
-		{name: "newer minor below secure patch", major: 1, minor: 27, patch: 3, want: false},
-		{name: "newer minor secure patch", major: 1, minor: 27, patch: 4, want: true},
+		{name: "below patch", major: 1, minor: 26, patch: 11, want: false},
+		{name: "minimum patch", major: 1, minor: 26, patch: 12, want: true},
+		{name: "newer minor below secure patch", major: 1, minor: 27, patch: 4, want: false},
+		{name: "newer minor secure patch", major: 1, minor: 27, patch: 5, want: true},
 		{name: "future minor", major: 1, minor: 28, patch: 0, want: true},
 		{name: "newer major", major: 2, minor: 0, patch: 0, want: true},
 	}

@@ -1,6 +1,6 @@
 module github.com/go-kruda/kruda/contrib/compress
 
-go 1.26.11
+go 1.26.12
 
 require github.com/go-kruda/kruda v1.7.2
 

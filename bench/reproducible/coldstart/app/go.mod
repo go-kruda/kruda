@@ -1,6 +1,6 @@
 module coldstart-app
 
-go 1.26.11
+go 1.26.12
 
 replace github.com/go-kruda/kruda => ../../../..
 

@@ -3,7 +3,7 @@
 All notable changes to Kruda are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.9.3] — 2026-12-13
 
 ### Check before upgrading
 
@@ -31,7 +31,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   generated binders, including ones generated before this release, take
   the decoding per-field path for those requests; plain queries keep the
   single-pass scanner. Plain lookups stay allocation-free and cost about
-  7 ns more each.
+  7 ns more each. ([#267](https://github.com/go-kruda/kruda/pull/267))
 
 ## [1.9.2] — 2026-11-29
 

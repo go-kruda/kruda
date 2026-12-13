@@ -10,10 +10,9 @@ import (
 )
 
 // wingScanCtx builds a Ctx backed by a real wingRequest carrying a raw query
-// string, so generated binders take the single-pass scanner path
-// (queryBound=true) instead of the per-field c.Query fallback. The type
-// assertion pins that premise: if it ever fails, this harness is silently
-// testing the fallback and must be fixed, not the binder.
+// string. Plain queries take the single-pass scanner path (queryBound=true);
+// queries holding '%' or '+' must take the decoding per-field fallback. The
+// assertion pins both premises, so neither path is tested by accident.
 func wingScanCtx(t *testing.T, app *App, rawQuery string) *Ctx {
 	t.Helper()
 	resp := acquireResponse()
@@ -21,8 +20,8 @@ func wingScanCtx(t *testing.T, app *App, rawQuery string) *Ctx {
 	req := &wingRequest{method: "GET", path: "/users/42", query: rawQuery, keepAlive: true}
 	c := newCtx(app)
 	c.resetWing(resp, req)
-	if _, ok := c.RawQuery(); !ok {
-		t.Fatal("wingScanCtx: RawQuery declined, scanner path untested")
+	if _, ok := c.RawQuery(); ok == strings.ContainsAny(rawQuery, "%+") {
+		t.Fatalf("wingScanCtx: RawQuery bound=%t for %q", ok, rawQuery)
 	}
 	return c
 }
@@ -90,7 +89,7 @@ func TestGeneratedBinderRawQueryParity(t *testing.T) {
 		// '=' inside values belongs to the value.
 		"name=a=b=c",
 		"name==x",
-		// Wing never unescapes: raw bytes pass through on both paths.
+		// Escaped queries take the decoding fallback on both paths.
 		"name=a%20b",
 		"name=a+b",
 		"a%20b=1&id=6",
@@ -140,7 +139,7 @@ func TestGeneratedBinderScannerSemantics(t *testing.T) {
 		{"id=1&id=2", generatedBinderInput{ID: 1, Page: 1, Active: true, Score: 1.5, Name: "guest"}},
 		{"flag&id=3", generatedBinderInput{ID: 3, Page: 1, Active: true, Score: 1.5, Name: "guest"}},
 		{"id=&page=2", generatedBinderInput{ID: 7, Page: 2, Active: true, Score: 1.5, Name: "guest"}},
-		{"name=a%20b", generatedBinderInput{ID: 7, Page: 1, Active: true, Score: 1.5, Name: "a%20b"}},
+		{"name=a%20b", generatedBinderInput{ID: 7, Page: 1, Active: true, Score: 1.5, Name: "a b"}},
 	} {
 		got, err := mustBindGeneratedBinder(t)(wingScanCtx(t, app, tt.query))
 		if err != nil {

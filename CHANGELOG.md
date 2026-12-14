@@ -3,6 +3,36 @@
 All notable changes to Kruda are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Check before upgrading
+
+- `middleware.CSRF` keeps the token from the request's CSRF cookie
+  (`CookieName`, default `_csrf`) on GET, HEAD, OPTIONS and TRACE instead of
+  issuing a new one each time. A token rendered into a page and sent back
+  as `X-CSRF-Token` still validates after the user opens another page.
+  Code that expected a fresh token on every safe request now gets the same
+  one until the cookie expires (each safe request refreshes `MaxAge`) or a
+  POST, PUT, PATCH or DELETE passes validation, which still rotates it. A
+  cookie value that is not `2*TokenLength` lowercase hex characters is
+  replaced.
+
+  | Request | `c.Get("csrf_token")` before | after |
+  |---|---|---|
+  | GET, no CSRF cookie | new token | new token |
+  | GET, well-formed CSRF cookie | new token | the cookie's token |
+  | GET, malformed CSRF cookie | new token | new token |
+  | POST that passes validation | new token | new token |
+
+### Fixed
+
+- A panic in a handler or lifecycle hook no longer kills the process on the
+  FastHTTP transport (the default on macOS; also `kruda.FastHTTP()` and
+  `KRUDA_TRANSPORT=fasthttp`) or when an app is mounted through
+  `App.ServeFast` / `ServeFastHTTP`. Kruda logs it and answers a
+  500 JSON error unless the handler had already responded, as Wing and
+  `App.ServeHTTP` already did.
+
 ## [1.9.3] — 2026-12-13
 
 ### Check before upgrading

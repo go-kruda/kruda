@@ -61,8 +61,10 @@ const csrfTokenKey = "csrf_token"
 // CSRF returns middleware that provides Cross-Site Request Forgery protection
 // using the double-submit cookie pattern.
 //
-// For safe methods (GET, HEAD, OPTIONS, TRACE), it generates a new token,
-// sets it as a cookie, and stores it in the request context via c.Set("csrf_token", token).
+// For safe methods (GET, HEAD, OPTIONS, TRACE), it reuses the token from the
+// request cookie, or generates one if the cookie is missing or malformed, sets
+// it as a cookie, and stores it in the request context via c.Set("csrf_token", token).
+// Reusing the token keeps a form rendered on an earlier GET valid.
 //
 // For unsafe methods (POST, PUT, DELETE, PATCH), it validates the token from
 // the X-CSRF-Token header (or custom header) against the cookie value using
@@ -124,11 +126,15 @@ func CSRF(config ...CSRFConfig) kruda.HandlerFunc {
 
 		method := c.Method()
 
-		// Safe methods: generate/refresh token, no validation required.
+		// Safe methods: keep the cookie's token so forms rendered earlier stay
+		// valid; issue a new one only when it is missing or malformed.
 		if isSafeMethod(method) {
-			token, err := generateCSRFToken(cfg.TokenLength)
-			if err != nil {
-				return kruda.NewError(500, "failed to generate CSRF token")
+			token := c.Cookie(cfg.CookieName)
+			if !isCSRFToken(token, cfg.TokenLength) {
+				var err error
+				if token, err = generateCSRFToken(cfg.TokenLength); err != nil {
+					return kruda.NewError(500, "failed to generate CSRF token")
+				}
 			}
 			setCSRFCookie(c, &cfg, token)
 			c.Set(csrfTokenKey, token)
@@ -198,6 +204,20 @@ func csrfError(c *kruda.Ctx, cfg *CSRFConfig) error {
 		return cfg.ErrorHandler(c)
 	}
 	return c.Status(403).JSON(map[string]string{"error": "csrf_token_invalid"})
+}
+
+// isCSRFToken reports whether s has the shape generateCSRFToken produces:
+// 2*length lowercase hex characters.
+func isCSRFToken(s string, length int) bool {
+	if len(s) != 2*length {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if b := s[i]; (b < '0' || b > '9') && (b < 'a' || b > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // generateCSRFToken generates a cryptographically random token.

@@ -473,3 +473,54 @@ func TestCSRF_ConstantTimeComparison(t *testing.T) {
 		t.Fatalf("expected 403 for partial token match, got %d", resp.statusCode)
 	}
 }
+
+func TestCSRF_GET_ReusesExistingToken(t *testing.T) {
+	var first, second any
+	app := kruda.New()
+	app.Use(CSRF())
+	app.Get("/form", func(c *kruda.Ctx) error {
+		if first == nil {
+			first = c.Get("csrf_token")
+		} else {
+			second = c.Get("csrf_token")
+		}
+		return c.Text("form")
+	})
+	app.Post("/form", func(c *kruda.Ctx) error { return c.Text("saved") })
+
+	app.ServeKruda(newMockResponse(), csrfReq("GET", "/form", nil, nil))
+	token := first.(string)
+
+	resp := newMockResponse()
+	app.ServeKruda(resp, csrfReq("GET", "/form", nil, map[string]string{"_csrf": token}))
+	if second != token {
+		t.Fatalf("second GET token = %v, want the cookie's token %q", second, token)
+	}
+	if got := extractSetCookie(resp.headers.Get("Set-Cookie"), "_csrf"); got != token {
+		t.Fatalf("second GET Set-Cookie token = %q, want %q", got, token)
+	}
+
+	post := newMockResponse()
+	app.ServeKruda(post, csrfReq("POST", "/form",
+		map[string]string{"X-CSRF-Token": token},
+		map[string]string{"_csrf": extractSetCookie(resp.headers.Get("Set-Cookie"), "_csrf")},
+	))
+	if post.statusCode != 200 {
+		t.Fatalf("POST with the first rendered token after a second GET: status %d, want 200", post.statusCode)
+	}
+}
+
+func TestCSRF_GET_ReplacesMalformedCookie(t *testing.T) {
+	for _, bad := range []string{"evil", strings.Repeat("z", 64), strings.Repeat("a", 63), strings.Repeat("a", 32), strings.Repeat("A", 64)} {
+		var got any
+		handler := func(c *kruda.Ctx) error {
+			got = c.Get("csrf_token")
+			return c.Text("ok")
+		}
+		csrfServe(t, CSRF(), handler, csrfReq("GET", "/test", nil, map[string]string{"_csrf": bad}))
+		token, _ := got.(string)
+		if token == bad || len(token) != 64 {
+			t.Fatalf("cookie %q: token %q, want a fresh 64-char token", bad, token)
+		}
+	}
+}

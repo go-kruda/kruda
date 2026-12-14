@@ -5,6 +5,7 @@ package kruda
 import (
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/valyala/fasthttp"
@@ -1010,5 +1011,59 @@ func TestFastHTTPRequestAccessors(t *testing.T) {
 	}
 	if string(body) != "owned" {
 		t.Fatalf("body aliases request: %q", body)
+	}
+}
+
+func TestServeFast_HandlerPanicReturns500(t *testing.T) {
+	app := New()
+	app.Get("/boom", func(c *Ctx) error {
+		panic("boom")
+	})
+	app.Get("/ok", func(c *Ctx) error {
+		return c.Text("ok")
+	})
+	app.Compile()
+
+	fctx := &fasthttp.RequestCtx{}
+	fctx.Request.Header.SetMethod("GET")
+	fctx.Request.SetRequestURI("/boom")
+	app.ServeFast(fctx)
+
+	if got := fctx.Response.StatusCode(); got != 500 {
+		t.Fatalf("status = %d, want 500", got)
+	}
+	if body := string(fctx.Response.Body()); !strings.Contains(body, `"code":500`) {
+		t.Fatalf("body = %q, want a 500 JSON error", body)
+	}
+	if ct := string(fctx.Response.Header.ContentType()); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("Content-Type = %q, want application/json", ct)
+	}
+
+	next := &fasthttp.RequestCtx{}
+	next.Request.Header.SetMethod("GET")
+	next.Request.SetRequestURI("/ok")
+	app.ServeFast(next)
+	if got, body := next.Response.StatusCode(), string(next.Response.Body()); got != 200 || body != "ok" {
+		t.Fatalf("after panic: status %d body %q, want 200 \"ok\"", got, body)
+	}
+}
+
+func TestServeFast_PanicAfterResponseKeepsResponse(t *testing.T) {
+	app := New()
+	app.OnResponse(func(c *Ctx) error {
+		panic("hook boom")
+	})
+	app.Get("/ok", func(c *Ctx) error {
+		return c.Text("ok")
+	})
+	app.Compile()
+
+	fctx := &fasthttp.RequestCtx{}
+	fctx.Request.Header.SetMethod("GET")
+	fctx.Request.SetRequestURI("/ok")
+	app.ServeFast(fctx)
+
+	if got, body := fctx.Response.StatusCode(), string(fctx.Response.Body()); got != 200 || body != "ok" {
+		t.Fatalf("status %d body %q, want 200 \"ok\"", got, body)
 	}
 }

@@ -1048,13 +1048,43 @@ func TestServeFast_HandlerPanicReturns500(t *testing.T) {
 	}
 }
 
+func TestServeFast_PanicReplacesResponseMetadata(t *testing.T) {
+	app := New()
+	app.Get("/boom", func(c *Ctx) error {
+		c.SetHeader("Content-Encoding", "gzip")
+		c.SetHeader("Cache-Control", "public, max-age=3600")
+		c.SetHeader("X-Content-Type-Options", "nosniff")
+		panic("boom")
+	})
+	app.Compile()
+
+	fctx := &fasthttp.RequestCtx{}
+	fctx.Request.Header.SetMethod("GET")
+	fctx.Request.SetRequestURI("/boom")
+	app.ServeFast(fctx)
+
+	if got := fctx.Response.StatusCode(); got != 500 {
+		t.Fatalf("status = %d, want 500", got)
+	}
+	h := &fctx.Response.Header
+	if got := h.Peek("Content-Encoding"); len(got) != 0 {
+		t.Errorf("Content-Encoding = %q, want no encoding for plain JSON", got)
+	}
+	if got := string(h.Peek("Cache-Control")); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	if got := string(h.Peek("X-Content-Type-Options")); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+}
+
 func TestServeFast_PanicAfterResponseKeepsResponse(t *testing.T) {
 	app := New()
 	app.OnResponse(func(c *Ctx) error {
 		panic("hook boom")
 	})
 	app.Get("/ok", func(c *Ctx) error {
-		return c.Text("ok")
+		return c.SetHeader("Cache-Control", "private").Text("ok")
 	})
 	app.Compile()
 
@@ -1062,6 +1092,9 @@ func TestServeFast_PanicAfterResponseKeepsResponse(t *testing.T) {
 	fctx.Request.Header.SetMethod("GET")
 	fctx.Request.SetRequestURI("/ok")
 	app.ServeFast(fctx)
+	if got := string(fctx.Response.Header.Peek("Cache-Control")); got != "private" {
+		t.Errorf("Cache-Control = %q, want private", got)
+	}
 
 	if got, body := fctx.Response.StatusCode(), string(fctx.Response.Body()); got != 200 || body != "ok" {
 		t.Fatalf("status %d body %q, want 200 \"ok\"", got, body)

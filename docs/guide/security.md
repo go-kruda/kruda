@@ -217,14 +217,24 @@ fetch('/api/data', {
 });
 ```
 
-**Server-rendered form pattern:** Access the token from the request context for hidden fields.
+**Server-rendered forms:** A hidden `_csrf` field alone does not satisfy the CSRF check.
+Kruda reads the `X-CSRF-Token` header. Read the current cookie on every submission,
+including retries. The middleware rotates the cookie as soon as CSRF validation
+passes, even if the handler later returns a validation error such as 422.
 
-```go
-app.Get("/form", func(c *kruda.Ctx) error {
-    token := c.Get("csrf_token").(string)
-    // Render form with hidden <input name="_csrf" value="token">
-    return c.HTML(renderForm(token))
-})
+```javascript
+const form = document.querySelector('#my-form');
+form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const token = document.cookie.match(/(?:^|;\s*)_csrf=([^;]*)/)?.[1];
+    if (!token) throw new Error('Missing CSRF cookie');
+    const response = await fetch('/form', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': token },
+        body: new FormData(form),
+    });
+    if (response.ok) window.location.reload();
+});
 ```
 
 **Configuration:**

@@ -69,6 +69,8 @@ func (app *App) ServeFast(ctx *fasthttp.RequestCtx) {
 				"path", c.path,
 			)
 			if !c.responded {
+				ctx.Response.Header.Del("Content-Encoding")
+				ctx.Response.Header.Set("Cache-Control", "no-store")
 				ctx.SetStatusCode(500)
 				ctx.SetContentType("application/json; charset=utf-8")
 				ctx.SetBodyString(`{"code":500,"message":"internal server error"}`)

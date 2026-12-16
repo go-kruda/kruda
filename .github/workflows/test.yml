@@ -13,11 +13,10 @@ on:
 permissions:
   contents: read
 
-# A new push to a PR cancels its older test run. Pushes, tags and release
-# calls each get their own group.
+# Each tag release calls this workflow and needs its own test run.
 concurrency:
-  group: tests-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: tests-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
   # A pull request that only touches files no check reads skips the checks

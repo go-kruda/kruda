@@ -201,9 +201,9 @@ app.Use(middleware.CSRF())
 
 **How it works:**
 
-1. **Safe methods** (GET, HEAD, OPTIONS, TRACE): Generates a random 32-byte token (crypto/rand), sets a `_csrf` cookie, and stores the token in `c.Set("csrf_token", token)` for template rendering.
+1. **Safe methods** (GET, HEAD, OPTIONS, TRACE): Reuses the token from the `_csrf` cookie when it is well-formed (`2*TokenLength` lowercase hex), otherwise generates a random 32-byte token (crypto/rand). It sets the `_csrf` cookie (refreshing `MaxAge`) and stores the token in `c.Set("csrf_token", token)` for template rendering, so a token rendered on an earlier page stays valid.
 2. **Unsafe methods** (POST, PUT, DELETE, PATCH): Validates the `X-CSRF-Token` header against the `_csrf` cookie using `crypto/subtle.ConstantTimeCompare`. Rejects with 403 on mismatch.
-3. **After validation**, a new token is generated for the next request (one-time use).
+3. **After validation**, a new token is generated for the next request.
 
 **SPA/AJAX pattern:** Read the `_csrf` cookie with JavaScript and send it as the `X-CSRF-Token` header on every mutation request.
 
@@ -217,14 +217,24 @@ fetch('/api/data', {
 });
 ```
 
-**Server-rendered form pattern:** Access the token from the request context for hidden fields.
+**Server-rendered forms:** A hidden `_csrf` field alone does not satisfy the CSRF check.
+Kruda reads the `X-CSRF-Token` header. Read the current cookie on every submission,
+including retries. The middleware rotates the cookie as soon as CSRF validation
+passes, even if the handler later returns a validation error such as 422.
 
-```go
-app.Get("/form", func(c *kruda.Ctx) error {
-    token := c.Get("csrf_token").(string)
-    // Render form with hidden <input name="_csrf" value="token">
-    return c.HTML(renderForm(token))
-})
+```javascript
+const form = document.querySelector('#my-form');
+form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const token = document.cookie.match(/(?:^|;\s*)_csrf=([^;]*)/)?.[1];
+    if (!token) throw new Error('Missing CSRF cookie');
+    const response = await fetch('/form', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': token },
+        body: new FormData(form),
+    });
+    if (response.ok) window.location.reload();
+});
 ```
 
 **Configuration:**
@@ -249,7 +259,7 @@ Key security properties:
 - **Constant-time comparison** prevents timing attacks
 - **SameSite=Strict** prevents cross-site cookie sending
 - **HttpOnly=false** on CSRF cookie (JS must read it for double-submit pattern)
-- **Token refresh** on every request prevents replay
+- **Token rotation** after every validated POST, PUT, PATCH or DELETE
 - **Minimum 16-byte tokens** enforced at init (panics if shorter)
 
 > Applications using Bearer token authentication (`Authorization` header) are generally not vulnerable to CSRF.

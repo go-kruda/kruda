@@ -58,6 +58,26 @@ func (app *App) ServeFastHTTP(ctx interface{}) {
 func (app *App) ServeFast(ctx *fasthttp.RequestCtx) {
 	c := app.ctxPool.Get().(*Ctx)
 
+	// fasthttp does not recover handler panics, so without this a panic in a
+	// handler or hook kills the process. A panicked Ctx is dropped, not pooled:
+	// its state is whatever the panic left behind.
+	defer func() {
+		if rec := recover(); rec != nil {
+			app.config.Logger.Error("unrecovered panic in ServeFast",
+				"panic", fmt.Sprintf("%v", rec),
+				"method", c.method,
+				"path", c.path,
+			)
+			if !c.responded {
+				ctx.Response.Header.Del("Content-Encoding")
+				ctx.Response.Header.Set("Cache-Control", "no-store")
+				ctx.SetStatusCode(500)
+				ctx.SetContentType("application/json; charset=utf-8")
+				ctx.SetBodyString(`{"code":500,"message":"internal server error"}`)
+			}
+		}
+	}()
+
 	// Only reset fields handlers actually read/write.
 	// Cold fields use dirty flags — only cleaned when actually touched.
 	c.app = app

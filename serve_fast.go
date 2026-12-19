@@ -4,6 +4,7 @@ package kruda
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -312,12 +313,15 @@ func (r *fhReqAdapter) RawRequest() any          { return r.ctx }
 func (r *fhReqAdapter) Context() context.Context { return r.ctx }
 
 func (r *fhReqAdapter) MultipartForm(maxBytes int64) (*multipart.Form, error) {
-	if maxBytes > 0 {
-		if cl := int64(r.ctx.Request.Header.ContentLength()); cl > maxBytes {
-			return nil, fmt.Errorf("multipart: request body too large (%d > %d)", cl, maxBytes)
-		}
+	// fasthttp can cache the parsed form before the app checks its own limit.
+	if maxBytes > 0 && int64(r.ctx.Request.Header.ContentLength()) > maxBytes {
+		return nil, transport.ErrBodyTooLarge
 	}
-	return r.ctx.Request.MultipartForm()
+	form, err := r.ctx.Request.MultipartFormWithLimit(int(maxBytes))
+	if errors.Is(err, fasthttp.ErrBodyTooLarge) {
+		return nil, transport.ErrBodyTooLarge
+	}
+	return form, err
 }
 
 func (w *fhRespAdapter) SetFileStream(file io.ReadCloser, size int64) {

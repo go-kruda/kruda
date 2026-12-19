@@ -32,6 +32,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Requests over `BodyLimit` now return HTTP 413 on fasthttp. JSON and
+  multipart binding also honor the app limit when a custom transport
+  accepts a larger body.
+
 - A panic in a handler or lifecycle hook no longer kills the process on the
   FastHTTP transport (the default on macOS; also `kruda.FastHTTP()` and
   `KRUDA_TRANSPORT=fasthttp`) or when an app is mounted through

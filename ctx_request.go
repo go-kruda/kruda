@@ -150,6 +150,10 @@ func (c *Ctx) BodyBytes() ([]byte, error) {
 	if !c.bodyParsed {
 		if c.request != nil {
 			data, err := c.request.Body()
+			// A custom transport may have a higher limit than the app.
+			if limit := c.app.config.BodyLimit; err == nil && limit > 0 && len(data) > limit {
+				data, err = nil, ErrBodyTooLarge
+			}
 			c.bodyBytes = bytes.Clone(data)
 			c.bodyErr = err
 		} else if data, ok := c.tryBodyBytesFastHTTP(); ok {

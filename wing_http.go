@@ -1153,6 +1153,9 @@ func (r *wingRequest) Context() context.Context {
 }
 func (r *wingRequest) Cookie(name string) string { return parseCookieValue(r.cookie, name) }
 func (r *wingRequest) MultipartForm(maxBytes int64) (*multipart.Form, error) {
+	if maxBytes > 0 && int64(len(r.body)) > maxBytes {
+		return nil, transport.ErrBodyTooLarge
+	}
 	ct := r.contentType
 	if ct == "" {
 		return nil, fmt.Errorf("missing Content-Type")

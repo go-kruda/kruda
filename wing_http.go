@@ -145,6 +145,15 @@ func parseHTTPRequestInternal(data []byte, limits parserLimits, unsafePath bool,
 		path = copyOrUnsafeString(rawPath, unsafePath)
 	}
 
+	pathUnsafe := unsafePath && path != "/"
+	if len(path) > 1 && !limits.keepRawPath && strings.IndexByte(path, '%') >= 0 {
+		// Preserve the original path if any escape is malformed.
+		if decoded, err := url.PathUnescape(path); err == nil {
+			path = decoded
+			pathUnsafe = false
+		}
+	}
+
 	// Parse headers (only fields we need).
 	contentLength := 0
 	contentType := ""
@@ -488,7 +497,7 @@ func parseHTTPRequestInternal(data []byte, limits parserLimits, unsafePath bool,
 		r.extraN = extraN
 		r.extraOverflow = extraOverflow
 		r.keepAlive = keepAlive
-		r.pathUnsafe = unsafePath && path != "/"
+		r.pathUnsafe = pathUnsafe
 		return r, skip + consumed, true
 	}
 
@@ -514,7 +523,7 @@ func parseHTTPRequestInternal(data []byte, limits parserLimits, unsafePath bool,
 	r.extraN = extraN
 	r.extraOverflow = extraOverflow
 	r.keepAlive = keepAlive
-	r.pathUnsafe = unsafePath && path != "/"
+	r.pathUnsafe = pathUnsafe
 	return r, skip + bodyStart, true
 }
 

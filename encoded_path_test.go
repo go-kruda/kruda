@@ -5,8 +5,10 @@ package kruda
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -76,4 +78,24 @@ func TestWingEncodedPathWithTraversalChecks(t *testing.T) {
 	app.Get("/item/:id", func(c *Ctx) error { return c.Text(c.Path()) })
 	base := "http://" + startStaticStreamApp(t, app)
 	requireSmokeGet(t, base+"/item/%2Fa", "/item/a")
+}
+
+func FuzzWingEncodedPath(f *testing.F) {
+	for _, path := range []string{
+		"/%", "/%a", "/%00", "/%2f%3F+", "/item/%FF", "/a%20b%zz", "/%E0%B9%84", "/%2520",
+		"/%41" + strings.Repeat("x", 124), "/%41" + strings.Repeat("x", 125),
+	} {
+		f.Add(path)
+	}
+	f.Fuzz(func(t *testing.T, path string) {
+		first := strings.IndexByte(path, '%')
+		if first < 0 {
+			return
+		}
+		want, err := url.PathUnescape(path)
+		got, ok := decodeWingPath(path, first)
+		if ok != (err == nil) || (ok && got != want) {
+			t.Fatalf("decodeWingPath(%q) = %q, %t; PathUnescape = %q, %v", path, got, ok, want, err)
+		}
+	})
 }

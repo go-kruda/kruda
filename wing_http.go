@@ -146,11 +146,13 @@ func parseHTTPRequestInternal(data []byte, limits parserLimits, unsafePath bool,
 	}
 
 	pathUnsafe := unsafePath && path != "/"
-	if len(path) > 1 && !limits.keepRawPath && strings.IndexByte(path, '%') >= 0 {
-		// Preserve the original path if any escape is malformed.
-		if decoded, err := url.PathUnescape(path); err == nil {
-			path = decoded
-			pathUnsafe = false
+	if len(path) > 1 && !limits.keepRawPath {
+		if first := strings.IndexByte(path, '%'); first >= 0 {
+			// Preserve the original path if any escape is malformed.
+			if decoded, ok := decodeWingPath(path, first); ok {
+				path = decoded
+				pathUnsafe = false
+			}
 		}
 	}
 
@@ -535,6 +537,48 @@ func copyOrUnsafeString(b []byte, unsafeOK bool) string {
 		return ""
 	}
 	return unsafe.String(&b[0], len(b))
+}
+
+var pathHex = func() [256]byte {
+	var h [256]byte
+	for i := range h {
+		h[i] = 0xff
+	}
+	for i, c := range "0123456789abcdef" {
+		h[c] = byte(i)
+	}
+	for i, c := range "ABCDEF" {
+		h[c] = byte(i + 10)
+	}
+	return h
+}()
+
+// decodeWingPath starts at the first percent sign. The stack buffer keeps
+// short paths to one pass and one allocation for the owned string.
+func decodeWingPath(path string, first int) (string, bool) {
+	var buf [128]byte
+	if len(path) > len(buf) {
+		decoded, err := url.PathUnescape(path)
+		return decoded, err == nil
+	}
+	n := copy(buf[:], path[:first])
+	for i := first; i < len(path); i++ {
+		b := path[i]
+		if b == '%' {
+			if i+2 >= len(path) {
+				return "", false
+			}
+			hi, lo := pathHex[path[i+1]], pathHex[path[i+2]]
+			if hi|lo == 0xff {
+				return "", false
+			}
+			b = hi<<4 | lo
+			i += 2
+		}
+		buf[n] = b
+		n++
+	}
+	return string(buf[:n]), true
 }
 
 func finalizeRequestPath(r *wingRequest, f Preset) {

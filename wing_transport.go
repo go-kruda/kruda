@@ -244,6 +244,7 @@ type parserLimits struct {
 	maxHeaderCount int
 	maxHeaderSize  int
 	bodyLimit      int
+	keepRawPath    bool // WithPathTraversal decodes and normalizes the original path in cleanPath.
 }
 
 type conn struct {
@@ -598,7 +599,7 @@ func newWorker(id, listenFd int, cfg WingConfig, handler transport.Handler, conn
 		baseWaitMillis:  waitMillis,
 		handler:         handler,
 		config:          cfg,
-		limits:          parserLimits{maxHeaderCount: cfg.MaxHeaderCount, maxHeaderSize: cfg.MaxHeaderSize, bodyLimit: cfg.BodyLimit},
+		limits:          parserLimits{maxHeaderCount: cfg.MaxHeaderCount, maxHeaderSize: cfg.MaxHeaderSize, bodyLimit: cfg.BodyLimit, keepRawPath: ft.cleanPaths},
 		maxConns:        cfg.MaxConns, // global total cap; enforced against shared connCount via CAS
 		logger:          lg,
 		connCount:       connCount,

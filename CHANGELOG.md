@@ -7,6 +7,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Check before upgrading
 
+- Wing now decodes percent escapes in the request path by default.
+  For example, `/files/a%20b.txt` serves `a b.txt`, and `%2F` separates
+  path segments. If your handler decodes `c.Path()` or `c.Param(...)`
+  itself, remove that extra decoding. A literal `+` in the path stays `+`.
+  `WithPathTraversal()` and `WithSecurity()` keep their existing normalization.
+
 - `middleware.CSRF` keeps the token from the request's CSRF cookie
   (`CookieName`, default `_csrf`) on GET, HEAD, OPTIONS and TRACE instead of
   issuing a new one each time. A token rendered into a page and sent back

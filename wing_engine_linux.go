@@ -3,11 +3,14 @@
 package kruda
 
 import (
+	"errors"
 	"net/netip"
+	"os"
 	"runtime"
 	"strconv"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -29,6 +32,8 @@ type epollEvent = syscall.EpollEvent
 type epollEngine struct {
 	waitTimeoutMillis int
 	epfd              int
+	pollFile          *os.File
+	pollConn          syscall.RawConn
 	evfd              int // eventfd for wake (replaces pipe pair)
 	rawMode           bool
 	wakeup            int32
@@ -53,6 +58,18 @@ func (e *epollEngine) Init(cfg engineConfig) error {
 	e.epfd = epfd
 	e.evfd = cfg.EventFd
 	e.rawMode = cfg.RawMode
+	if runtime.GOMAXPROCS(0) == 1 {
+		// A raw blocking syscall can hold the only P needed by timers and the
+		// goroutine that wakes this worker. Let Go park it on the epoll fd.
+		// If nested epoll is unavailable, still let Go reclaim the P.
+		e.rawMode = false
+		if syscall.SetNonblock(epfd, true) == nil {
+			e.pollFile = os.NewFile(uintptr(epfd), "wing-epoll")
+			if e.pollFile.SetReadDeadline(time.Time{}) == nil {
+				e.pollConn, _ = e.pollFile.SyscallConn()
+			}
+		}
+	}
 	e.waitTimeoutMillis = cfg.WaitTimeoutMillis
 	return nil
 }
@@ -109,7 +126,7 @@ func (e *epollEngine) setWaitTimeout(ms int) { e.waitTimeoutMillis = ms }
 func (e *epollEngine) Wait(events []event) (int, error) {
 	// Adaptive: non-blocking first when busy, block when idle.
 	msec := 0
-	if e.idle > 64 {
+	if e.pollConn != nil || e.idle > 64 {
 		msec = -1
 		if e.waitTimeoutMillis > 0 {
 			msec = e.waitTimeoutMillis
@@ -143,7 +160,13 @@ func (e *epollEngine) waitWithTimeout(events []event, msec int, raw bool) (int, 
 	if len(kernelEvents) > len(events) {
 		kernelEvents = kernelEvents[:len(events)]
 	}
-	n, err := epollWait(e.epfd, kernelEvents, msec, raw)
+	var n int
+	var err error
+	if msec != 0 && e.pollConn != nil {
+		n, err = e.pollWait(kernelEvents, msec)
+	} else {
+		n, err = epollWait(e.epfd, kernelEvents, msec, raw)
+	}
 	if err != nil {
 		if err == syscall.EINTR {
 			return 0, nil
@@ -251,6 +274,10 @@ func parseRawSockaddr(rsa *syscall.RawSockaddrAny) (netip.Addr, bool) {
 func (e *epollEngine) Flush() error { return nil }
 
 func (e *epollEngine) Close() {
+	if e.pollFile != nil {
+		e.pollFile.Close()
+		return
+	}
 	if e.epfd > 0 {
 		syscall.Close(e.epfd)
 	}
@@ -302,3 +329,23 @@ func epollWait(epfd int, events []epollEvent, msec int, raw bool) (int, error) {
 }
 
 func (e *epollEngine) enableAsync() { e.rawMode = false }
+
+func (e *epollEngine) pollWait(events []epollEvent, ms int) (int, error) {
+	var deadline time.Time
+	if ms > 0 {
+		deadline = time.Now().Add(time.Duration(ms) * time.Millisecond)
+	}
+	if err := e.pollFile.SetReadDeadline(deadline); err != nil {
+		return 0, err
+	}
+	var n int
+	var pollErr error
+	err := e.pollConn.Read(func(fd uintptr) bool {
+		n, pollErr = epollWait(int(fd), events, 0, false)
+		return n != 0 || pollErr != nil
+	})
+	if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+		return 0, err
+	}
+	return n, pollErr
+}

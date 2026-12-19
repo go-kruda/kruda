@@ -32,6 +32,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- On Linux with `GOMAXPROCS=1` at startup, idle Wing workers now let Go
+  run timers and other goroutines while waiting for socket events.
+
 - Requests over `BodyLimit` now return HTTP 413 on fasthttp. JSON and
   multipart binding also honor the app limit when a custom transport
   accepts a larger body.

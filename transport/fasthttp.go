@@ -4,7 +4,7 @@ package transport
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net"
@@ -36,6 +36,20 @@ func NewFastHTTP(cfg FastHTTPConfig) *FastHTTPTransport {
 	return &FastHTTPTransport{config: cfg}
 }
 
+// fasthttp rejects oversized bodies before invoking the request handler.
+// Keep its default responses for the other parser errors.
+func fastHTTPErrorHandler(ctx *fasthttp.RequestCtx, err error) {
+	if errors.Is(err, fasthttp.ErrBodyTooLarge) {
+		ctx.Error("Request Entity Too Large", fasthttp.StatusRequestEntityTooLarge)
+	} else if _, ok := err.(*fasthttp.ErrSmallBuffer); ok {
+		ctx.Error("Too big request header", fasthttp.StatusRequestHeaderFieldsTooLarge)
+	} else if op, ok := err.(*net.OpError); ok && op.Timeout() {
+		ctx.Error("Request timeout", fasthttp.StatusRequestTimeout)
+	} else {
+		ctx.Error("Error when parsing request", fasthttp.StatusBadRequest)
+	}
+}
+
 // newServer creates and configures a fasthttp.Server with the transport's config.
 func (t *FastHTTPTransport) newServer(handler Handler) *fasthttp.Server {
 	policy := NewProxyPolicy(t.config.TrustedProxies)
@@ -55,7 +69,7 @@ func (t *FastHTTPTransport) newServer(handler Handler) *fasthttp.Server {
 		}
 	}
 
-	s := &fasthttp.Server{Handler: fhHandler}
+	s := &fasthttp.Server{Handler: fhHandler, ErrorHandler: fastHTTPErrorHandler}
 
 	if t.config.ReadTimeout > 0 {
 		s.ReadTimeout = t.config.ReadTimeout
@@ -160,13 +174,15 @@ func (r *fasthttpRequest) RawRequest() any {
 }
 
 func (r *fasthttpRequest) MultipartForm(maxBytes int64) (*multipart.Form, error) {
-	if maxBytes > 0 {
-		cl := int64(r.ctx.Request.Header.ContentLength())
-		if cl > maxBytes {
-			return nil, fmt.Errorf("multipart: request body too large (%d > %d)", cl, maxBytes)
-		}
+	// fasthttp can cache the parsed form before the app checks its own limit.
+	if maxBytes > 0 && int64(r.ctx.Request.Header.ContentLength()) > maxBytes {
+		return nil, ErrBodyTooLarge
 	}
-	return r.ctx.Request.MultipartForm()
+	form, err := r.ctx.Request.MultipartFormWithLimit(int(maxBytes))
+	if errors.Is(err, fasthttp.ErrBodyTooLarge) {
+		return nil, ErrBodyTooLarge
+	}
+	return form, err
 }
 
 func (r *fasthttpRequest) Context() context.Context {

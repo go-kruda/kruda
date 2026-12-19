@@ -4,6 +4,9 @@ package transport
 
 import (
 	"context"
+	"io"
+	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -442,5 +445,24 @@ func TestFasthttpHeaderMapDropsInvalidNames(t *testing.T) {
 	out := ctx.Response.String()
 	if strings.Contains(out, "X-Injected") || strings.Contains(out, "X-Colon") || !strings.Contains(out, "X-Good: 4\r\n") {
 		t.Fatalf("response %q", out)
+	}
+}
+
+func TestFastHTTPParserErrors(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		body   string
+	}{
+		{fasthttp.ErrBodyTooLarge, 413, "Request Entity Too Large"},
+		{&fasthttp.ErrSmallBuffer{}, 431, "Too big request header"},
+		{&net.OpError{Err: os.ErrDeadlineExceeded}, 408, "Request timeout"},
+		{io.ErrUnexpectedEOF, 400, "Error when parsing request"},
+	} {
+		var ctx fasthttp.RequestCtx
+		fastHTTPErrorHandler(&ctx, tc.err)
+		if ctx.Response.StatusCode() != tc.status || string(ctx.Response.Body()) != tc.body {
+			t.Errorf("%T: got %d %q, want %d %q", tc.err, ctx.Response.StatusCode(), ctx.Response.Body(), tc.status, tc.body)
+		}
 	}
 }

@@ -897,8 +897,8 @@ func TestFhReqAdapter_MultipartForm_TooLarge(t *testing.T) {
 	adapter := &fhReqAdapter{ctx: fctx}
 
 	_, err := adapter.MultipartForm(100)
-	if err == nil {
-		t.Error("expected error for oversized request")
+	if !isBodyTooLarge(err) {
+		t.Errorf("expected body limit error, got %v", err)
 	}
 }
 

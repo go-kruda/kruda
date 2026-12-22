@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -68,6 +69,9 @@ func WithResourceOnly(methods ...string) ResourceOption {
 
 // WithResourceExcept excludes specific CRUD methods from registration.
 // Pass HTTP method names like "GET", "POST", "PUT", "DELETE".
+// Note: "GET" excludes both list (GET /path) and get-by-id (GET /path/:id).
+// Use "LIST" to exclude only list or "GET_BY_ID" to exclude only get-by-id.
+// Ignored when WithResourceOnly is also set.
 func WithResourceExcept(methods ...string) ResourceOption {
 	return func(cfg *resourceConfig) {
 		cfg.except = make(map[string]bool)
@@ -165,32 +169,19 @@ func registerResource[T any, ID comparable](r routeRegistrar, app *App, pathPref
 	idPath := path + "/:" + cfg.idParam
 	fullPath := func(rel string) string { return joinPath(pathPrefix, rel) }
 
-	if resourceShouldRegister(cfg, "GET") {
+	if resourceShouldRegister(cfg, "GET", "LIST") {
 		r.Get(path, resourceWrapMW(cfg.middleware, resourceListHandler(svc)))
 		app.routeInfos = append(app.routeInfos, routeInfo{
 			method: "GET", path: fullPath(path),
 			resourceOp: &resourceOp{needsListQuery: true, respType: listRespType, successCode: "200"},
 		})
+	}
+	if resourceShouldRegister(cfg, "GET", "GET_BY_ID") {
 		r.Get(idPath, resourceWrapMW(cfg.middleware, resourceGetHandler[T, ID](svc, cfg, parseID)))
 		app.routeInfos = append(app.routeInfos, routeInfo{
 			method: "GET", path: fullPath(idPath),
 			resourceOp: &resourceOp{idParam: cfg.idParam, idType: idType, respType: bodyType, successCode: "200"},
 		})
-	} else {
-		if resourceShouldRegister(cfg, "LIST") {
-			r.Get(path, resourceWrapMW(cfg.middleware, resourceListHandler(svc)))
-			app.routeInfos = append(app.routeInfos, routeInfo{
-				method: "GET", path: fullPath(path),
-				resourceOp: &resourceOp{needsListQuery: true, respType: listRespType, successCode: "200"},
-			})
-		}
-		if resourceShouldRegister(cfg, "GET_BY_ID") {
-			r.Get(idPath, resourceWrapMW(cfg.middleware, resourceGetHandler[T, ID](svc, cfg, parseID)))
-			app.routeInfos = append(app.routeInfos, routeInfo{
-				method: "GET", path: fullPath(idPath),
-				resourceOp: &resourceOp{idParam: cfg.idParam, idType: idType, respType: bodyType, successCode: "200"},
-			})
-		}
 	}
 	if resourceShouldRegister(cfg, "POST") {
 		r.Post(path, resourceWrapMW(cfg.middleware, resourceCreateHandler[T, ID](svc, validators, msgs)))
@@ -392,14 +383,17 @@ func resourceParseID[ID comparable](raw string) (ID, error) {
 	return buildResourceIDParser[ID](reflect.TypeOf((*ID)(nil)).Elem())(raw)
 }
 
-func resourceShouldRegister(cfg resourceConfig, method string) bool {
+// resourceShouldRegister reports whether an endpoint is enabled. names lists
+// every filter name that covers it, e.g. "GET" and "LIST" for the list route.
+// WithResourceOnly takes precedence over WithResourceExcept.
+func resourceShouldRegister(cfg resourceConfig, names ...string) bool {
+	matches := func(set map[string]bool) bool {
+		return slices.ContainsFunc(names, func(n string) bool { return set[n] })
+	}
 	if cfg.only != nil {
-		return cfg.only[method]
+		return matches(cfg.only)
 	}
-	if cfg.except != nil {
-		return !cfg.except[method]
-	}
-	return true
+	return !matches(cfg.except)
 }
 
 // resourceWrapMW wraps a handler with resource-scoped middleware by temporarily

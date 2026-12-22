@@ -100,7 +100,9 @@ Only generate specified actions. Use HTTP methods (`"GET"`, `"POST"`,
 func WithResourceExcept(methods ...string) ResourceOption
 ```
 
-Generate all actions except the specified ones.
+Generate all actions except the specified ones. `"GET"` excludes both list and
+get-by-id routes; use `"LIST"` or `"GET_BY_ID"` to exclude only one GET shape.
+It is ignored when `WithResourceOnly` is also set.
 
 ### WithResourceIDParam
 

@@ -260,13 +260,8 @@ func TestOpenAPI_Resource_OnlyGET_BothListAndGetByID(t *testing.T) {
 	}
 }
 
-// WithResourceExcept("DELETE") must remove the delete op from the spec, and the
-// spec must mirror the router exactly (the §5.5c invariant). NOTE: the spec's §7
-// prose claims Except("GET") removes both list+get-by-id, but that contradicts
-// the runtime resourceShouldRegister logic §5.5c mandates mirroring: excepting
-// the "GET" shortcut still registers the LIST/GET_BY_ID sub-keys at the router,
-// so OpenAPI registers them too (router/OpenAPI parity is the actual contract).
-// This test pins the parity-respecting behavior with Except("DELETE").
+// WithResourceExcept("DELETE") must remove the delete op from the spec.
+// TestResourceMethodFilter covers the other filters.
 func TestOpenAPI_Resource_ExceptDelete_RemovesDelete(t *testing.T) {
 	app := New(WithOpenAPIInfo("API", "1.0", ""))
 	Resource(app, "/users", &mockUserService{}, WithResourceExcept("DELETE"))

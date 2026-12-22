@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -348,6 +350,68 @@ func TestResourceWithExcept(t *testing.T) {
 	app.ServeKruda(resp, req)
 	if resp.statusCode != 404 && resp.statusCode != 405 {
 		t.Errorf("DELETE status = %d, want 404 or 405", resp.statusCode)
+	}
+}
+
+// TestResourceMethodFilter checks which endpoints the router serves and the
+// OpenAPI spec lists for each filter, on an App and on a Group.
+func TestResourceMethodFilter(t *testing.T) {
+	const list, get, post, put, del = "GET /users", "GET /users/{id}", "POST /users", "PUT /users/{id}", "DELETE /users/{id}"
+	all := []string{list, get, post, put, del}
+
+	tests := []struct {
+		name string
+		opts []ResourceOption
+		want []string
+	}{
+		{"default", nil, all},
+		{"except GET", []ResourceOption{WithResourceExcept("GET")}, []string{post, put, del}},
+		{"except get lowercase", []ResourceOption{WithResourceExcept("get")}, []string{post, put, del}},
+		{"except LIST", []ResourceOption{WithResourceExcept("LIST")}, []string{get, post, put, del}},
+		{"except GET_BY_ID", []ResourceOption{WithResourceExcept("GET_BY_ID")}, []string{list, post, put, del}},
+		{"except LIST and GET_BY_ID", []ResourceOption{WithResourceExcept("LIST", "GET_BY_ID")}, []string{post, put, del}},
+		{"except GET and POST", []ResourceOption{WithResourceExcept("GET", "POST")}, []string{put, del}},
+		{"only GET", []ResourceOption{WithResourceOnly("GET")}, []string{list, get}},
+		{"only LIST and GET", []ResourceOption{WithResourceOnly("LIST", "GET")}, []string{list, get}},
+		{"only LIST", []ResourceOption{WithResourceOnly("LIST")}, []string{list}},
+		{"only GET_BY_ID", []ResourceOption{WithResourceOnly("GET_BY_ID")}, []string{get}},
+		{"only wins over except", []ResourceOption{WithResourceOnly("GET"), WithResourceExcept("GET")}, []string{list, get}},
+	}
+	for _, tt := range tests {
+		for _, prefix := range []string{"", "/api"} {
+			t.Run(tt.name+prefix, func(t *testing.T) {
+				app := New(WithOpenAPIInfo("API", "1.0", ""))
+				svc := &mockUserService{}
+				if prefix == "" {
+					Resource(app, "/users", svc, tt.opts...)
+				} else {
+					GroupResource(app.Group(prefix), "/users", svc, tt.opts...)
+				}
+				spec := decodeSpec(t, app)
+				app.Compile()
+
+				for _, endpoint := range all {
+					method, path, _ := strings.Cut(endpoint, " ")
+					want := slices.Contains(tt.want, endpoint)
+
+					resp := newMockResponse()
+					app.ServeKruda(resp, &mockRequest{
+						method:  method,
+						path:    prefix + strings.Replace(path, "{id}", "1", 1),
+						headers: map[string]string{"Content-Type": "application/json"},
+						body:    []byte(`{"name":"X"}`),
+					})
+					if served := resp.statusCode >= 200 && resp.statusCode < 300; served != want {
+						t.Errorf("%s: status = %d, want served = %v", endpoint, resp.statusCode, want)
+					}
+
+					item, _ := paths(t, spec)[prefix+path].(map[string]any)
+					if _, listed := item[strings.ToLower(method)]; listed != want {
+						t.Errorf("%s: in OpenAPI spec = %v, want %v", endpoint, listed, want)
+					}
+				}
+			})
+		}
 	}
 }
 

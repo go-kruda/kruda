@@ -30,6 +30,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   | GET, malformed CSRF cookie | new token | new token |
   | POST that passes validation | new token | new token |
 
+- `WithResourceExcept` now removes GET routes. `"GET"`, `"LIST"` and
+  `"GET_BY_ID"` each had no effect on their own: the endpoints stayed
+  reachable and listed in OpenAPI. If you exclude any of them, those
+  endpoints now answer 404 or 405. **If you relied on the exclusion to hide data, treat those
+  endpoints as having been exposed.**
+
+  | Option | GET routes before | after |
+  |---|---|---|
+  | `WithResourceExcept("GET")` | list and get-by-id | none |
+  | `WithResourceExcept("LIST")` | list and get-by-id | get-by-id |
+  | `WithResourceExcept("GET_BY_ID")` | list and get-by-id | list |
+
 ### Fixed
 
 - On Linux with `GOMAXPROCS=1` at startup, idle Wing workers now let Go

@@ -413,8 +413,8 @@ func TestPresetJSONSerializeUsesStreamResponderWithStdJSON(t *testing.T) {
 	if !resp.jsonFast {
 		t.Fatal("JSON serialize did not use Wing JSON responder")
 	}
-	if string(resp.body) != `{"message":"streamed"}` {
-		t.Fatalf("body = %q", string(resp.body))
+	if string(resp.jsonBody) != `{"message":"streamed"}` {
+		t.Fatalf("body = %q", string(resp.jsonBody))
 	}
 }
 
@@ -449,8 +449,8 @@ func TestPresetJSONSerializeCustomEncoderStillUsesEncoder(t *testing.T) {
 	if !resp.jsonFast {
 		t.Fatal("JSON serialize did not use Wing JSON responder")
 	}
-	if string(resp.body) != `{"custom":true}` {
-		t.Fatalf("body = %q", string(resp.body))
+	if string(resp.jsonBody) != `{"custom":true}` {
+		t.Fatalf("body = %q", string(resp.jsonBody))
 	}
 }
 

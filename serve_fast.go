@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
-	"unsafe"
 
 	"github.com/go-kruda/kruda/transport"
 	"github.com/valyala/fasthttp"
@@ -26,9 +25,8 @@ var (
 	methodStringOPTIONS = "OPTIONS"
 )
 
-// internMethod returns a pre-interned string for standard HTTP methods,
-// avoiding unsafe.String allocation on every request. Falls back to
-// unsafe.String only for custom/non-standard methods.
+// internMethod returns a pre-interned string for standard HTTP methods and a
+// copy of any other, so the result never points into fasthttp's buffer.
 func internMethod(b []byte) string {
 	switch string(b) {
 	case "GET":
@@ -46,10 +44,10 @@ func internMethod(b []byte) string {
 	case "OPTIONS":
 		return methodStringOPTIONS
 	}
-	return unsafe.String(unsafe.SliceData(b), len(b))
+	return string(b)
 }
 
-// ServeFastHTTP implements transport.FastHTTPHandler for zero-allocation fasthttp serving.
+// ServeFastHTTP implements transport.FastHTTPHandler.
 func (app *App) ServeFastHTTP(ctx interface{}) {
 	app.ServeFast(ctx.(*fasthttp.RequestCtx))
 }
@@ -105,9 +103,10 @@ func (app *App) ServeFast(ctx *fasthttp.RequestCtx) {
 	c.bodyParsed = false
 	c.logger = nil // lazy-init in Log() — must nil to avoid stale request attributes
 
+	// Copied because fasthttp reuses its buffer for the next request, while a
+	// handler may keep Path, Param or bound values, which all share this string.
+	path := string(ctx.Path())
 	// Fast path — skip cleanPath for simple paths (opt-in via WithPathTraversal or WithSecurity)
-	pathBytes := ctx.Path()
-	path := unsafe.String(unsafe.SliceData(pathBytes), len(pathBytes))
 	if path == "" {
 		c.path = "/"
 	} else if app.config.PathTraversal && pathNeedsCleaning(path) {

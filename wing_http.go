@@ -1295,7 +1295,7 @@ func acquireResponse() *wingResponse {
 	r.buf = r.buf[:0]
 	r.staticResp, r.staticClose = nil, false
 	r.rawHeaders = false
-	r.jsonFast = false
+	r.jsonFast, r.jsonBody = false, nil
 	r.sendFileEnabled = false
 	r.fileFd = 0
 	r.fileSize = 0
@@ -1328,7 +1328,7 @@ func releaseResponse(r *wingResponse) {
 	r.headRequest = false
 	r.staticResp, r.staticClose = nil, false
 	r.rawHeaders = false
-	r.jsonFast = false
+	r.jsonFast, r.jsonBody = false, nil
 	r.responseMode = responseGeneric
 	r.stringFast = false
 	r.stringBody = ""
@@ -1367,6 +1367,7 @@ type wingResponse struct {
 	staticClose       bool   // staticResp asks to close the connection
 	rawHeaders        bool   // Header() was handed out: fields are checked when sent
 	jsonFast          bool   // SetJSON fast path — skip header interface, write status+json directly
+	jsonBody          []byte // body of the JSON fast path; can be the caller's, so never write to it
 	responseMode      responseMode
 	stringFast        bool
 	stringBody        string
@@ -1386,6 +1387,12 @@ func (r *wingResponse) Header() transport.HeaderMap { r.rawHeaders = true; retur
 // names and removes line breaks from values when they are set.
 func (r *wingResponse) ctxHeader() transport.HeaderMap { return &r.headers }
 func (r *wingResponse) Write(data []byte) (int, error) {
+	if r.jsonFast {
+		// Written after a JSON body: continue it in a buffer this response owns.
+		r.body = append(append(r.body[:0], r.jsonBody...), data...)
+		r.jsonBody = r.body
+		return len(data), nil
+	}
 	r.body = append(r.body, data...)
 	return len(data), nil
 }
@@ -1417,7 +1424,7 @@ func (r *wingResponse) ctxStringBody(status int, contentType, body string) {
 	r.headers.reset()
 	r.body = r.body[:0]
 	r.staticResp, r.staticClose = nil, false
-	r.jsonFast = false
+	r.jsonFast, r.jsonBody = false, nil
 	r.stringFast = true
 	r.stringBody = body
 	r.stringContentType = contentType
@@ -1507,7 +1514,7 @@ func (r *wingResponse) SetFileStream(file io.ReadCloser, size int64) {
 		(&fileStream{reader: file}).close()
 		r.fileSize = 0
 		r.status = 500
-		r.body = r.body[:0]
+		r.body, r.jsonBody = r.body[:0], nil
 		return
 	}
 	r.fileStream = &fileStream{reader: file, remaining: size}
@@ -1529,19 +1536,25 @@ func (r *wingResponse) SetSendFile(fd int32, size int64) {
 	r.fileSize = size
 }
 func (r *wingResponse) supportsStaticSendfile() bool { return r.sendFileEnabled }
+
+// SetJSON references data until the response is serialized. It is for bytes
+// nothing changes before then: static data or a fresh encoding.
 func (r *wingResponse) SetJSON(status int, data []byte) {
 	r.status = status
-	r.body = data
-	r.jsonFast = true
+	r.jsonFast, r.jsonBody = true, data
+}
+
+// setJSONCopy is SetJSON for bytes the caller may reuse once it returns.
+func (r *wingResponse) setJSONCopy(status int, data []byte) {
+	r.body = append(r.body[:0], data...)
+	r.SetJSON(status, r.body)
 }
 func (r *wingResponse) SetJSONStream(status int, enc func(buf *bytes.Buffer, v any) error, v any) error {
 	r.jsonBuf.Reset()
 	if err := enc(&r.jsonBuf, v); err != nil {
 		return err
 	}
-	r.status = status
-	r.body = r.jsonBuf.Bytes()
-	r.jsonFast = true
+	r.SetJSON(status, r.jsonBuf.Bytes())
 	return nil
 }
 
@@ -1681,17 +1694,17 @@ func (r *wingResponse) buildZeroCopy() []byte {
 	if r.jsonFast {
 		statusLine := wingStatusLine(r.status)
 		date := dateHdr()
-		b = growForAppend(b, len(statusLine)+len(date)+len(jsonHeaderContentLength)+contentLengthValueLen(len(r.body))+4+r.sentBodyLen(len(r.body)))
+		b = growForAppend(b, len(statusLine)+len(date)+len(jsonHeaderContentLength)+contentLengthValueLen(len(r.jsonBody))+4+r.sentBodyLen(len(r.jsonBody)))
 		b = append(b, statusLine...)
 		b = append(b, date...)
 		if statusHasNoBody(r.status) {
 			b = append(b, jsonHeaderContentType...)
 		} else {
 			b = append(b, jsonHeaderContentLength...)
-			b = appendContentLengthValue(b, len(r.body))
+			b = appendContentLengthValue(b, len(r.jsonBody))
 			b = append(b, "\r\n\r\n"...)
 			if !r.headRequest {
-				b = append(b, r.body...)
+				b = append(b, r.jsonBody...)
 			}
 		}
 		r.buf = nil
@@ -1886,17 +1899,17 @@ func (r *wingResponse) appendStringTo(b []byte) []byte {
 func (r *wingResponse) appendJSONTo(b []byte) []byte {
 	statusLine := wingStatusLine(r.status)
 	date := dateHdr()
-	b = growForAppend(b, len(statusLine)+len(date)+len(jsonHeaderContentLength)+contentLengthValueLen(len(r.body))+4+r.sentBodyLen(len(r.body)))
+	b = growForAppend(b, len(statusLine)+len(date)+len(jsonHeaderContentLength)+contentLengthValueLen(len(r.jsonBody))+4+r.sentBodyLen(len(r.jsonBody)))
 	b = append(b, statusLine...)
 	b = append(b, date...)
 	if statusHasNoBody(r.status) {
 		return append(b, jsonHeaderContentType...)
 	}
 	b = append(b, jsonHeaderContentLength...)
-	b = appendContentLengthValue(b, len(r.body))
+	b = appendContentLengthValue(b, len(r.jsonBody))
 	b = append(b, "\r\n\r\n"...)
 	if !r.headRequest {
-		b = append(b, r.body...)
+		b = append(b, r.jsonBody...)
 	}
 	return b
 }

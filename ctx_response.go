@@ -409,7 +409,7 @@ func (c *Ctx) SendBytesWithType(contentType string, data []byte) error {
 	if c.trySendBytesWithTypeFastHTTP(contentType, data) {
 		return nil
 	}
-	if contentType == "application/json; charset=utf-8" && c.tryJSONResponder(data) {
+	if contentType == "application/json; charset=utf-8" && c.tryJSONResponderCopy(data) {
 		return nil
 	}
 
@@ -434,7 +434,7 @@ func (c *Ctx) SendBytesWithTypeBytes(contentType []byte, data []byte) error {
 	if c.trySendBytesWithTypeBytesFastHTTP(contentType, data) {
 		return nil
 	}
-	if bytes.Equal(contentType, jsonContentType) && c.tryJSONResponder(data) {
+	if bytes.Equal(contentType, jsonContentType) && c.tryJSONResponderCopy(data) {
 		return nil
 	}
 
@@ -743,6 +743,21 @@ func (c *Ctx) tryJSONResponder(data []byte) bool {
 		return false
 	}
 	jr.SetJSON(c.status, data)
+	return true
+}
+
+// tryJSONResponderCopy is tryJSONResponder for data the caller may reuse as
+// soon as its Send call returns: SetJSON can reference the slice until later.
+func (c *Ctx) tryJSONResponderCopy(data []byte) bool {
+	jr, ok := c.writer.(transport.JSONResponder)
+	if !ok || !c.canBypassHeaderWrite(true) {
+		return false
+	}
+	if r, ok := jr.(interface{ setJSONCopy(int, []byte) }); ok {
+		r.setJSONCopy(c.status, data)
+	} else {
+		jr.SetJSON(c.status, bytes.Clone(data))
+	}
 	return true
 }
 

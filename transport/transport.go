@@ -92,6 +92,8 @@ type FileStreamer interface {
 // JSONResponder is an optional interface for ResponseWriters that support
 // a zero-copy JSON fast path — bypasses header interface overhead.
 // Implement SetJSON(status int, data []byte) to write status + Content-Type:json + body in one shot.
+// An implementation may reference data until the response is sent, so the
+// caller must not change it, and may never write to it.
 type JSONResponder interface {
 	SetJSON(status int, data []byte)
 }

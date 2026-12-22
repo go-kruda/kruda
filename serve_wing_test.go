@@ -55,7 +55,7 @@ func TestServeWingSingleHandlerPanicStillReportsHandled(t *testing.T) {
 	if resp.status != 500 {
 		t.Fatalf("status = %d, want 500", resp.status)
 	}
-	if len(resp.body) == 0 {
+	if len(resp.jsonBody) == 0 {
 		t.Fatal("panic response body is empty")
 	}
 }

@@ -7,8 +7,10 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/go-kruda/kruda/transport"
 )
@@ -89,5 +91,165 @@ func TestWingTimeoutsBoundPipelinedInput(t *testing.T) {
 				t.Fatal("connection held past its timeout")
 			}
 		})
+	}
+}
+
+// TestWingLateRequestIsNotServed finishes a request after its read timeout but
+// before the once-a-second sweep that would close it.
+func TestWingLateRequestIsNotServed(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, rest string
+		timeout, pause    time.Duration
+		served            bool
+	}{
+		{"late header", "GET / HTTP/1.1\r\nHost: x", "\r\n\r\n", 150 * time.Millisecond, 300 * time.Millisecond, false},
+		{"late body", "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\na", "b", 150 * time.Millisecond, 300 * time.Millisecond, false},
+		{"header in time", "GET / HTTP/1.1\r\nHost: x", "\r\n\r\n", 5 * time.Second, 5 * time.Millisecond, true},
+		{"body in time", "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\na", "b", 5 * time.Second, 5 * time.Millisecond, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			addr, stop := startWingServerWithConfig(t, WingConfig{
+				Workers: 1, DefaultPreset: Bolt, ReadTimeout: tc.timeout,
+			}, transport.HandlerFunc(func(rw transport.ResponseWriter, r transport.Request) {
+				calls.Add(1)
+				_, _ = rw.Write([]byte("ok"))
+			}))
+			defer stop()
+			conn, br := framingDial(t, addr)
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			if _, err := io.WriteString(conn, tc.first); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(tc.pause)
+			_, _ = io.WriteString(conn, tc.rest) // the server may have closed already
+			line, err := br.ReadString('\n')
+			if served := strings.HasPrefix(line, "HTTP/1.1 200"); served != tc.served {
+				t.Errorf("reply = %q (err %v), want served = %v", line, err, tc.served)
+			}
+			if got := calls.Load() == 1; got != tc.served {
+				t.Errorf("handler ran = %v, want %v", got, tc.served)
+			}
+		})
+	}
+}
+
+// TestWingReadTimeoutIgnoresServerDelay holds the only worker past the read
+// timeout while another client sends its request, or the rest of it. That
+// client was not slow.
+func TestWingReadTimeoutIgnoresServerDelay(t *testing.T) {
+	for _, tc := range []struct{ name, first, rest string }{
+		{"whole request", "", "GET / HTTP/1.1\r\nHost: x\r\n\r\n"},
+		{"split header", "GET / HTTP/1.1\r\nHost: x", "\r\n\r\n"},
+		{"split body", "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\na", "b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{}, 1)
+			addr, stop := startWingServerWithConfig(t, WingConfig{
+				Workers: 1, DefaultPreset: Bolt, ReadTimeout: 500 * time.Millisecond,
+			}, transport.HandlerFunc(func(rw transport.ResponseWriter, r transport.Request) {
+				if r.Path() == "/slow" {
+					started <- struct{}{}
+					time.Sleep(800 * time.Millisecond)
+				}
+				_, _ = rw.Write([]byte("ok"))
+			}))
+			defer stop()
+			slow, _ := framingDial(t, addr)
+			defer slow.Close()
+			conn, br := framingDial(t, addr)
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			if _, err := io.WriteString(conn, tc.first); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(20 * time.Millisecond) // the worker reads the first part
+			if _, err := io.WriteString(slow, "GET /slow HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			<-started
+			if _, err := io.WriteString(conn, tc.rest); err != nil {
+				t.Fatal(err)
+			}
+			if line, err := br.ReadString('\n'); !strings.HasPrefix(line, "HTTP/1.1 200") {
+				t.Fatalf("reply = %q, err %v", line, err)
+			}
+		})
+	}
+}
+
+type batchEngine struct {
+	mockEngine
+	wait func(call int, events []event) int
+	call int
+}
+
+func (e *batchEngine) Wait(events []event) (int, error) {
+	e.call++
+	return e.wait(e.call, events), nil
+}
+
+// TestWingServerDelayOutlastsOneBatch checks that input which did not fit in
+// the full batch after a stall still counts as sent during it.
+func TestWingServerDelayOutlastsOneBatch(t *testing.T) {
+	w, _ := newTestWorker(0)
+	w.listenFd, w.evfd = -1, -1
+	w.readTimeout = int64(time.Hour)
+	c := newTestConn(7)
+	var stop atomic.Bool
+	w.eng = &batchEngine{wait: func(call int, events []event) int {
+		switch call {
+		case 2: // a handler held the worker past the deadline
+			c.readDeadline = w.now + 1
+			w.busyUntil = w.now + 2
+			time.Sleep(time.Millisecond)
+			return len(events)
+		case 3, 4:
+			if w.readExpired(c) {
+				t.Errorf("expired in batch %d, want the stall excused", call-1)
+			}
+		case 5:
+			if !w.readExpired(c) {
+				t.Error("still excused after a batch with room to spare")
+			}
+			stop.Store(true)
+			return 0
+		}
+		time.Sleep(time.Millisecond)
+		return 1
+	}}
+	w.run(&stop)
+}
+
+type oneEventEngine struct {
+	mockEngine
+	ev   event
+	stop *atomic.Bool
+}
+
+func (e *oneEventEngine) Wait(events []event) (int, error) {
+	if e.ev.Op == 0 && e.ev.ConnPtr == nil {
+		e.stop.Store(true)
+		return 0, nil
+	}
+	events[0], e.ev = e.ev, event{}
+	return 1, nil
+}
+
+// TestWingEventSlotReleasesConn checks a handled event does not keep its
+// connection, and the connection's buffers, reachable once it has closed.
+func TestWingEventSlotReleasesConn(t *testing.T) {
+	w, _ := newTestWorker(0)
+	w.listenFd, w.evfd = -1, -1
+	c := newTestConn(7)
+	w.conns[7] = c
+	var stop atomic.Bool
+	w.eng = &oneEventEngine{ev: event{Op: opClose, Fd: 7, ConnPtr: unsafe.Pointer(c)}, stop: &stop}
+	w.run(&stop)
+	for i := range w.events {
+		if w.events[i].ConnPtr != nil {
+			t.Fatalf("event slot %d still points at a closed connection", i)
+		}
 	}
 }

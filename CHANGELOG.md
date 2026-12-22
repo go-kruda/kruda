@@ -30,6 +30,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   | GET, malformed CSRF cookie | new token | new token |
   | POST that passes validation | new token | new token |
 
+- On Wing, a request that finishes arriving after `ReadTimeout` is now closed
+  without running its handler. The timeout was only checked once a second, so
+  a request up to about a second late was still served. If clients upload
+  slowly, check that `WithReadTimeout` allows for the whole request.
+
 - `WithResourceExcept` now removes GET routes. `"GET"`, `"LIST"` and
   `"GET_BY_ID"` each had no effect on their own: the endpoints stayed
   reachable and listed in OpenAPI. If you exclude any of them, those
@@ -43,6 +48,24 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   | `WithResourceExcept("GET_BY_ID")` | list and get-by-id | list |
 
 ### Fixed
+
+- On Wing, `SendBytesWithType` and `SendBytesWithTypeBytes` with a JSON content
+  type could send bytes from another request when the caller reused its buffer
+  after the call, for example through a `sync.Pool`. They now copy the data
+  before returning, as `SendBytes` does.
+
+- On Wing, a body sent with `SendStaticJSON`, or with `SendStaticWithTypeBytes`
+  and a JSON content type, could be overwritten by a later response. Every
+  client then received the changed bytes until the process restarted.
+
+- On FastHTTP, the default on macOS, `c.Path()`, `c.Param(...)`, bound path
+  parameters and non-standard methods now stay valid after the request. They
+  pointed into a buffer that the next request on the connection overwrote, so
+  a value kept in a goroutine, cache or log could change. This costs one small
+  allocation per request with a path longer than `/`.
+
+- On Linux, Wing no longer keeps a closed connection and its buffers in memory
+  until another event reuses its slot.
 
 - On Linux with `GOMAXPROCS=1` at startup, idle Wing workers now let Go
   run timers and other goroutines while waiting for socket events.

@@ -393,6 +393,9 @@ type worker struct {
 	proxyPolicy     transport.ProxyPolicy
 	sweepAt         int64 // next sweep unix nano
 	now             int64 // unix nano cached once per event batch
+	busyUntil       int64 // when the last inline handler returned
+	stallFrom       int64 // start of the previous batch, and
+	stallTo         int64 // end of its last handler: see readExpired
 	// dispatchWG tracks Spawn and Takeover goroutines so cleanup() can wait
 	// for in-flight RawSyscall(SYS_WRITE) / blocking syscall.Write calls to
 	// finish before closing fds. Pool goroutines are tracked separately by
@@ -682,6 +685,7 @@ func (w *worker) ioLoop(shutdown *atomic.Bool) {
 		w.sweepAt = time.Now().UnixNano() + int64(time.Second)
 	}
 
+	backlog := false // the last batch was full, so input may have waited since the one before it
 	for !shutdown.Load() {
 		w.drainCompletions()
 
@@ -693,10 +697,16 @@ func (w *worker) ioLoop(shutdown *atomic.Bool) {
 			continue
 		}
 		if hasClock {
+			if !backlog {
+				w.stallFrom = w.now
+			}
+			w.stallTo = w.busyUntil
 			w.now = time.Now().UnixNano()
+			backlog = n == len(w.events)
 		}
 		for i := 0; i < n; i++ {
 			w.handleEvent(w.events[i])
+			w.events[i].ConnPtr = nil // or the slot keeps a closed connection alive
 		}
 		w.tickLinger()
 		if hasTimeout {
@@ -831,6 +841,17 @@ func (w *worker) sweepTimeouts(now int64) {
 	}
 }
 
+// readExpired reports whether the request on c completed after its read
+// deadline, which sweepTimeouts can be up to a second late to notice. A deadline
+// that passed while handlers held this worker does not count: the input may
+// have been waiting in the socket since before it. Other stalls, such as a slow
+// disk in sendfile, still count, and so does an upload too large for the socket
+// buffers, whose client could not finish sending during the stall.
+func (w *worker) readExpired(c *conn) bool {
+	d := c.readDeadline
+	return d > 0 && w.now > d && (d < w.stallFrom || d >= w.stallTo)
+}
+
 func (w *worker) handleEvent(ev event) {
 	switch ev.Op {
 	case opAccept:
@@ -925,6 +946,7 @@ func (w *worker) handleAccept(ev event) {
 	if e == 0 && r > 0 {
 		c.readN = r
 		c.readDrained = r < len(c.readBuf)
+		c.readDeadline = 0 // tryParse starts it if the request is incomplete
 		w.tryParse(c)
 		return
 	}
@@ -997,12 +1019,13 @@ func (w *worker) handleRecv(ev event) {
 		if !queued {
 			c.lastActive = now // body bytes behind an unsent reply must not extend its write timeout
 		}
-		// Set the read deadline once, on the first byte of a request, and do not
-		// refresh it while accumulating a body — otherwise a slow client trickling
-		// body bytes resets the deadline forever (slowloris). The deadline then
-		// bounds the whole request read, matching net/http's ReadTimeout.
-		if c.readN == nr && c.bodyNeed == 0 && w.readTimeout > 0 {
-			c.readDeadline = now + w.readTimeout
+		// Restart the read deadline once, on the first bytes of a request; tryParse
+		// sets it if they are not the whole request. Do not refresh it while
+		// accumulating a body — otherwise a slow client trickling body bytes
+		// resets the deadline forever (slowloris). The deadline then bounds the
+		// whole request read, matching net/http's ReadTimeout.
+		if c.readN == nr && c.bodyNeed == 0 {
+			c.readDeadline = 0
 		}
 	}
 	// If accumulating a multi-recv body, feed new bytes into the accumulator.
@@ -1031,8 +1054,6 @@ func (w *worker) tryParse(c *conn) {
 		req, consumed, ok := parseHTTPRequestFast(c.readBuf[:c.readN], w.limits)
 		if !ok {
 			if w.readTimeout > 0 && c.readDeadline == 0 {
-				// Bytes left behind an earlier request in the same read start
-				// this one; recv only sets the deadline on an empty buffer.
 				c.readDeadline = time.Now().UnixNano() + w.readTimeout // the batch clock can be older than a send
 			}
 			if c.readN < len(c.readBuf) {
@@ -1117,6 +1138,11 @@ func (w *worker) tryParse(c *conn) {
 			}
 			break
 		}
+		if w.readExpired(c) {
+			releaseRequest(req)
+			w.retire(c)
+			return
+		}
 		req.fd = c.fd
 		req.ctx = c.ctx
 		req.remoteAddrRef = &c.remoteAddr
@@ -1168,7 +1194,8 @@ func (w *worker) tryParse(c *conn) {
 				resp.sendFileEnabled = true
 				start := time.Now().UnixNano()
 				w.serveRoute(resp, req, f)
-				w.observeAdvisor(f, req.method, req.path, time.Now().UnixNano()-start)
+				w.busyUntil = time.Now().UnixNano()
+				w.observeAdvisor(f, req.method, req.path, w.busyUntil-start)
 				if resp.fileFd > 0 || resp.fileStream != nil {
 					// Sendfile path: write headers, then sendfile for body.
 					c.keepAlive = req.keepAlive && !resp.closeRequested()
@@ -1539,6 +1566,10 @@ func (w *worker) finishBodyAccum(c *conn) {
 	c.bodyNeed = 0
 	c.headerSnapshot = nil
 	c.bodyBuf = nil
+	if w.readExpired(c) {
+		w.retire(c)
+		return
+	}
 	req, ok := parseHTTPRequestOwnedBody(header, body, w.limits)
 	if !ok {
 		w.retire(c)
@@ -1590,7 +1621,8 @@ func (w *worker) dispatchAccumulated(c *conn, req *wingRequest, f Preset) {
 	resp.responseMode = f.ResponseMode
 	start := time.Now().UnixNano()
 	w.serveRoute(resp, req, f)
-	w.observeAdvisor(f, req.method, req.path, time.Now().UnixNano()-start)
+	w.busyUntil = time.Now().UnixNano()
+	w.observeAdvisor(f, req.method, req.path, w.busyUntil-start)
 	c.keepAlive = req.keepAlive && !resp.closeRequested()
 	data := resp.buildZeroCopy()
 	c.sendBuf = append(c.sendBuf, data...)

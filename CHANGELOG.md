@@ -5,6 +5,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.9.4] — 2026-12-23
+
 ### Check before upgrading
 
 - Wing now decodes percent escapes in the request path by default.
@@ -38,8 +40,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `WithResourceExcept` now removes GET routes. `"GET"`, `"LIST"` and
   `"GET_BY_ID"` each had no effect on their own: the endpoints stayed
   reachable and listed in OpenAPI. If you exclude any of them, those
-  endpoints now answer 404 or 405. **If you relied on the exclusion to hide data, treat those
-  endpoints as having been exposed.**
+  endpoints now answer 404 or 405. **If you relied on the exclusion to hide
+  data, treat those endpoints as having been exposed.**
 
   | Option | GET routes before | after |
   |---|---|---|

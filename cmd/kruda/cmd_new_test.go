@@ -171,7 +171,8 @@ func TestScaffoldedProjectBuilds(t *testing.T) {
 				cmd.Dir = dir
 				// A go.work above the temp dir would pull in this repo and mask
 				// what a user outside it actually gets.
-				cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+				// An unreadable .git above it would fail the build.
+				cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-buildvcs=false")
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("go %v in a fresh %s project failed: %v\n%s", args, name, err, out)
 				}
@@ -225,7 +226,7 @@ func TestNewFilesystemProjectBuilds(t *testing.T) {
 			for _, args := range steps {
 				cmd := exec.Command("go", args...)
 				cmd.Dir = target
-				cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+				cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-buildvcs=false")
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("go %v: %v\n%s", args, err, out)
 				}

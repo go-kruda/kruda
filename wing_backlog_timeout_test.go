@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -140,7 +141,7 @@ func TestWingStallExcuseEndsBeforeBlocking(t *testing.T) {
 	for fd := int32(base); fd < base+200; fd++ {
 		w.conns[fd] = newTestConn(fd)
 	}
-	c := newTestConn(base + 200) // not swept
+	c := newTestConn(base + 200)
 	var stop atomic.Bool
 	e := &batchEngine{mockEngine: *eng}
 	e.wait = func(call int, events []event) int {
@@ -161,9 +162,10 @@ func TestWingStallExcuseEndsBeforeBlocking(t *testing.T) {
 		case 3, 6:
 			return -1
 		case 9:
-			if len(w.conns) != 0 {
-				t.Errorf("%d silent clients kept once the backlog was gone", len(w.conns))
+			if len(w.conns) != 1 {
+				t.Errorf("%d silent clients kept once the backlog was gone", len(w.conns)-1)
 			}
+			clear(w.conns)
 			stop.Store(true)
 		}
 		return 0
@@ -174,8 +176,11 @@ func TestWingStallExcuseEndsBeforeBlocking(t *testing.T) {
 			if len(w.conns) != 200 {
 				t.Errorf("%d of 200 connections left, want input that may still be queued excused", len(w.conns))
 			}
-		case 5: // a handler in this batch, over within a nanosecond
-			c.readDeadline, w.busyUntil = w.now, w.now+1
+			c.readDeadline = w.now + int64(time.Millisecond)
+			w.conns[c.fd] = c // the sweep in this batch sees it
+		case 5: // the deadline passes during a handler run of a nanosecond
+			w.now = c.readDeadline
+			w.busyUntil = w.now + 1
 		case 7:
 			if w.readExpired(c) {
 				t.Error("an interrupted poll ended the excuse for input that was ready")
@@ -190,6 +195,238 @@ func TestWingStallExcuseEndsBeforeBlocking(t *testing.T) {
 	w.run(&stop)
 	if e.call < 9 {
 		t.Errorf("%d waits, want 9", e.call)
+	}
+}
+
+// TestWingPollsOnlyForReadDeadlines checks which handler runs cost an extra
+// poll: those that ended past a read deadline that may still be live.
+func TestWingPollsOnlyForReadDeadlines(t *testing.T) {
+	const min = int64(time.Minute) // far above any scheduling delay; nothing waits it out
+	for _, tc := range []struct {
+		name    string
+		timeout int64
+		before  int64 // a client's deadline, set before the sweep
+		since   bool  // it is set between the sweep and the handler instead
+		want    bool
+	}{
+		{"no partial request", 60 * min, 0, false, false},
+		{"deadline after the handler", 60 * min, 55 * min, false, false},
+		{"deadline during the handler", 60 * min, 40 * min, false, true},
+		{"deadline set since the sweep", 30 * min, 0, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, eng := newTestWorker(0)
+			w.listenFd, w.evfd = -1, -1
+			w.readTimeout = tc.timeout
+			c := newTestConn(1 << 20)
+			w.conns[c.fd] = c
+			var stop atomic.Bool
+			e := &batchEngine{mockEngine: *eng}
+			e.wait = func(call int, _ []event) int {
+				if call == 3 {
+					if e.polling != tc.want {
+						t.Errorf("wait after the handler polls = %v, want %v", e.polling, tc.want)
+					}
+					clear(w.conns)
+					stop.Store(true)
+				}
+				return 1
+			}
+			e.clocked = func(call int) {
+				switch call {
+				case 1:
+					w.sweepAt, w.readFloor = 0, 0 // the sweep must raise an old bound
+					if tc.before > 0 {
+						c.readDeadline = w.now + tc.before
+					}
+				case 2:
+					if tc.since {
+						w.setReadDeadline(c, w.now)
+					}
+					w.busyUntil = w.now + 50*min
+				}
+			}
+			w.eng = e
+			w.run(&stop)
+		})
+	}
+}
+
+// TestWingEarlierReadDeadlinePolls sets a deadline an hour before what the last
+// sweep could expect, as after a wall-clock step back, on each path that sets
+// one. A handler that runs past it still costs a poll.
+func TestWingEarlierReadDeadlinePolls(t *testing.T) {
+	const half = "GET / HTTP/1.1\r\nHost"
+	for name, set := range map[string]func(w *worker, c *conn){
+		"accept": func(w *worker, c *conn) {
+			delete(w.conns, c.fd)
+			w.handleAccept(event{Op: opAccept, Res: c.fd, Flags: cqeFMore})
+		},
+		"partial request": func(w *worker, c *conn) {
+			c.readDrained = true
+			c.readN = copy(c.readBuf, half)
+			w.tryParse(c)
+		},
+		"after a send": func(w *worker, c *conn) {
+			c.readDeadline = w.now + int64(2*time.Hour)
+			c.sendBuf, c.keepAlive = []byte("reply"), true
+			w.directSend(c)
+		},
+		"sweep during a send": func(w *worker, c *conn) {
+			c.readDeadline = w.now + int64(2*time.Hour)
+			c.sendBuf = []byte("reply")
+			w.sweepTimeouts(w.now)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer syscall.Close(fds[0])
+			defer syscall.Close(fds[1])
+			if err := syscall.SetNonblock(fds[0], true); err != nil {
+				t.Fatal(err)
+			}
+			w, eng := newTestWorker(0)
+			w.listenFd, w.evfd = -1, -1
+			w.config.ReadBufSize = 4096
+			w.readTimeout = int64(30 * time.Minute)
+			c := newTestConn(int32(fds[0]))
+			c.readBuf = make([]byte, 4096)
+			w.conns[c.fd] = c
+			var stop atomic.Bool
+			e := &batchEngine{mockEngine: *eng}
+			e.wait = func(call int, _ []event) int {
+				if call == 3 {
+					if !e.polling {
+						t.Error("no poll after a handler that ran past a read deadline")
+					}
+					clear(w.conns)
+					stop.Store(true)
+				}
+				return 1
+			}
+			e.clocked = func(call int) {
+				switch call {
+				case 1: // this batch sweeps, with the clock an hour ahead
+					w.now += int64(time.Hour)
+					w.sweepAt = 0
+				case 2:
+					set(w, c)
+					got := w.conns[c.fd]
+					if got == nil || got.readDeadline < w.now || got.readDeadline > w.now+int64(40*time.Minute) {
+						t.Fatalf("connection %+v, want a read deadline about 30 minutes ahead", got)
+					}
+					w.busyUntil = w.now + int64(50*time.Minute)
+				}
+			}
+			w.eng = e
+			w.run(&stop)
+		})
+	}
+}
+
+// deadlineEngine checks before every wait that can block that no live read
+// deadline passed during a handler of the last batch. That client's next input
+// would be excused however late it came.
+type deadlineEngine struct {
+	engine
+	t            *testing.T
+	w            *worker
+	polls, waits atomic.Int64
+}
+
+func (e *deadlineEngine) setWaitTimeout(ms int) {
+	e.engine.(interface{ setWaitTimeout(ms int) }).setWaitTimeout(ms)
+}
+
+func (e *deadlineEngine) WaitFor(events []event, ms int) (int, error) {
+	if ms == 0 {
+		e.polls.Add(1)
+	}
+	return e.engine.WaitFor(events, ms)
+}
+
+func (e *deadlineEngine) Wait(events []event) (int, error) {
+	e.waits.Add(1)
+	for _, c := range e.w.conns {
+		if d := c.readDeadline; d > 0 && c.lingerUntil == 0 && d >= e.w.now && d < e.w.busyUntil {
+			e.t.Errorf("fd %d: may block although its read deadline passed %v into a handler run", c.fd, time.Duration(d-e.w.now))
+		}
+	}
+	return e.engine.Wait(events)
+}
+
+// TestWingPollsForEveryLiveReadDeadline runs handlers longer than the read
+// timeout among partial requests of every kind, across several sweeps.
+func TestWingPollsForEveryLiveReadDeadline(t *testing.T) {
+	const timeout = 40 * time.Millisecond
+	tr := NewWingTransport(WingConfig{Workers: 1, DefaultPreset: Bolt, ReadTimeout: timeout})
+	app := New(Wing())
+	app.transport = tr
+	e := &deadlineEngine{t: t}
+	installed := make(chan struct{})
+	app.Get("/install", func(c *Ctx) error { // on the worker's goroutine
+		e.w = tr.workers[0]
+		e.engine, e.w.eng = e.w.eng, e
+		close(installed)
+		return c.Text("ok")
+	})
+	app.Get("/ready", func(c *Ctx) error { return c.Text("ok") })
+	app.Get("/", func(c *Ctx) error { return c.Text("ok") })
+	app.Get("/pool", func(c *Ctx) error { return c.Text("ok") }, Arrow)
+	app.Post("/", func(c *Ctx) error { return c.Text("ok") })
+	app.Get("/slow", func(c *Ctx) error {
+		time.Sleep(timeout + 10*time.Millisecond)
+		return c.Text("ok")
+	})
+	app.Compile()
+	addr, stop := startSmokeApp(t, app, "/ready")
+	defer stop()
+
+	const get, half = "GET / HTTP/1.1\r\nHost: x\r\n\r\n", "GET / HTTP/1.1\r\nHost"
+	end := time.Now().Add(2500 * time.Millisecond)
+	client := func(parts ...string) { // sends the parts 15 ms apart, then closes
+		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for _, p := range parts {
+			if _, err := io.WriteString(conn, p); err != nil {
+				return // cut by the read timeout
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	client("GET /install HTTP/1.1\r\nHost: x\r\n\r\n")
+	select {
+	case <-installed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the engine check was not installed")
+	}
+	var wg sync.WaitGroup
+	for _, parts := range [][]string{
+		{"GET /slow HTTP/1.1\r\nHost: x\r\n\r\n", "", "", "", "", ""}, // a gap follows each run
+		{get, get, get},                    // reused, then idle
+		{half, ": x\r\n\r\n", get},         // finished late
+		{half, ""},                         // closed unfinished
+		{get + half, ": x\r\n\r\n" + half}, // pipelined, then partial again
+		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nab", "cde", "fghi" + half, ": x\r\n\r\n"},
+		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n", "a", "", "", ""}, // body never ends
+		{"GET /pool HTTP/1.1\r\nHost: x\r\n\r\n" + half, ": x\r\n\r\n"},
+		{"", "", "", "", ""}, // silent
+	} {
+		wg.Go(func() {
+			for time.Now().Before(end) {
+				client(parts...)
+			}
+		})
+	}
+	wg.Wait()
+	if e.polls.Load() == 0 || e.waits.Load() == 0 {
+		t.Errorf("%d polls and %d other waits, want both", e.polls.Load(), e.waits.Load())
 	}
 }
 

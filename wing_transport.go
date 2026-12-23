@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/netip"
 	"os"
@@ -392,6 +393,7 @@ type worker struct {
 	trustProxy      bool
 	proxyPolicy     transport.ProxyPolicy
 	sweepAt         int64 // next sweep unix nano
+	readFloor       int64 // no live read deadline is before this: see setReadDeadline
 	now             int64 // unix nano cached once per event batch
 	busyUntil       int64 // when the last inline handler returned
 	stallFrom       int64 // input that had arrived by then was delivered before this batch
@@ -687,6 +689,7 @@ func (w *worker) ioLoop(shutdown *atomic.Bool) {
 	hasClock := hasTimeout || w.bucket != nil
 	if hasTimeout {
 		w.sweepAt = time.Now().UnixNano() + int64(time.Second)
+		w.readFloor = math.MaxInt64
 	}
 
 	drained := false // the last poll found nothing
@@ -696,8 +699,9 @@ func (w *worker) ioLoop(shutdown *atomic.Bool) {
 		var n int
 		var err error
 		// A wait that blocks would carry the excuse for a backlog or a handler
-		// run to input that arrives long after it. See what is ready first.
-		poll := w.readTimeout > 0 && (w.backlog || w.busyUntil > w.now && !drained)
+		// run to input that arrives long after it. See what is ready first,
+		// unless no read deadline can have passed during that run.
+		poll := w.readTimeout > 0 && (w.backlog || w.busyUntil > max(w.now, w.readFloor) && !drained)
 		if poll {
 			n, err = w.eng.WaitFor(w.events[:], 0)
 		} else {
@@ -845,9 +849,13 @@ func (w *worker) dropLingerQueue() {
 // is gone — zero cost when no timeouts configured.
 func (w *worker) sweepTimeouts(now int64) {
 	w.excused = false
+	w.readFloor = math.MaxInt64
 	for _, c := range w.conns {
 		if c.lingerUntil > 0 {
 			continue // sweepLinger's
+		}
+		if c.readDeadline > 0 {
+			w.readFloor = min(w.readFloor, c.readDeadline)
 		}
 		if c.pending > 0 {
 			continue // handler in flight — don't close
@@ -859,7 +867,7 @@ func (w *worker) sweepTimeouts(now int64) {
 		// event, so readExpired has the say, as it will when that event comes.
 		if w.readTimeout > 0 && c.readDeadline > 0 {
 			if sending && c.bodyNeed == 0 {
-				c.readDeadline = now + w.readTimeout
+				w.setReadDeadline(c, now)
 			} else if now > c.readDeadline {
 				if !w.backlog || w.readExpired(c) {
 					w.retire(c)
@@ -884,6 +892,14 @@ func (w *worker) sweepTimeouts(now int64) {
 			w.retire(c)
 		}
 	}
+}
+
+// setReadDeadline gives c a whole read timeout from now. It keeps readFloor a
+// lower bound on the live deadlines, whatever the clock did since the last
+// sweep, which raises the bound again.
+func (w *worker) setReadDeadline(c *conn, now int64) {
+	c.readDeadline = now + w.readTimeout
+	w.readFloor = min(w.readFloor, c.readDeadline)
 }
 
 // readExpired reports whether the request on c completed after its read
@@ -978,7 +994,7 @@ func (w *worker) handleAccept(ev event) {
 		}
 		c.lastActive = now
 		if w.readTimeout > 0 {
-			c.readDeadline = now + w.readTimeout
+			w.setReadDeadline(c, now)
 		}
 	}
 	w.conns[fd] = c
@@ -1099,7 +1115,7 @@ func (w *worker) tryParse(c *conn) {
 		req, consumed, ok := parseHTTPRequestFast(c.readBuf[:c.readN], w.limits)
 		if !ok {
 			if w.readTimeout > 0 && c.readDeadline == 0 {
-				c.readDeadline = time.Now().UnixNano() + w.readTimeout // the batch clock can be older than a send
+				w.setReadDeadline(c, time.Now().UnixNano()) // the batch clock can be older than a send
 			}
 			if c.readN < len(c.readBuf) {
 				// Buffer has room — classify to decide whether to wait or error.
@@ -1955,7 +1971,7 @@ func (w *worker) directSend(c *conn) {
 	if c.readDeadline > 0 {
 		// Nothing was read during the send, so a partial request behind it
 		// gets its whole interval from here.
-		c.readDeadline = time.Now().UnixNano() + w.readTimeout // the batch clock can be older than the send
+		w.setReadDeadline(c, time.Now().UnixNano()) // the batch clock can be older than the send
 	}
 	if c.readN > 0 {
 		w.parseAfterSend(c)

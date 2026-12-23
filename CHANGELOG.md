@@ -5,6 +5,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Wing no longer closes clients that sent their request in time when a handler
+  holds the event loop past `ReadTimeout` and more than 128 connections are
+  waiting behind it. Clients that never finish are closed once that backlog is
+  handled.
+- Wing no longer accepts a request completed after `ReadTimeout` because a
+  handler was running when the time ran out and the event loop then went idle.
+- `SendBytesWithType` and `SendBytesWithTypeBytes` with a JSON content type
+  copy the body once on Wing instead of twice, and no longer allocate a new
+  buffer for each inline response over 64 KiB. The caller can still reuse its
+  slice as soon as the call returns.
+
 ## [1.9.4] — 2026-12-23
 
 ### Check before upgrading

@@ -41,6 +41,7 @@ type epollEngine struct {
 	connPtrs          map[int32]unsafe.Pointer
 	listenFd          int
 	epevs             []epollEvent // elastic event list
+	full              int          // see filled
 }
 
 func newEngine() engine {
@@ -144,11 +145,13 @@ func (e *epollEngine) Wait(events []event) (int, error) {
 	return n, err
 }
 
-// WaitFor always waits through the scheduler: Shutdown calls it while the
+// WaitFor blocks only through the scheduler: Shutdown calls it while the
 // goroutine that would wake it may need this thread's P.
 func (e *epollEngine) WaitFor(events []event, ms int) (int, error) {
 	return e.waitWithTimeout(events, ms, false)
 }
+
+func (e *epollEngine) filled() int { return e.full }
 
 func (e *epollEngine) StopAccept() {
 	syscall.EpollCtl(e.epfd, epollCtlDel, e.listenFd, nil)
@@ -168,10 +171,11 @@ func (e *epollEngine) waitWithTimeout(events []event, msec int, raw bool) (int, 
 		n, err = epollWait(e.epfd, kernelEvents, msec, raw)
 	}
 	if err != nil {
-		if err == syscall.EINTR {
-			return 0, nil
-		}
 		return 0, err
+	}
+	e.full = 0
+	if n == len(kernelEvents) {
+		e.full = n
 	}
 
 	count := 0
@@ -303,7 +307,7 @@ func (e *epollEngine) epollModPtr(fd int32, events uint32) {
 func epollWait(epfd int, events []epollEvent, msec int, raw bool) (int, error) {
 	var n uintptr
 	var errno syscall.Errno
-	if raw {
+	if raw || msec == 0 { // a call that cannot block need not hand over the P
 		n, _, errno = syscall.RawSyscall6(
 			syscall.SYS_EPOLL_PWAIT,
 			uintptr(epfd),

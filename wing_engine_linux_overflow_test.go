@@ -205,3 +205,39 @@ func watchTestConn(e engine, c *conn) {
 	e.(*epollEngine).epollAdd(c.fd, 0)
 	e.RegisterConn(c.fd, unsafe.Pointer(c))
 }
+
+// filteredEngine returns an engine with a hangup queued, which it drops as it
+// is neither input nor room to send, and a func that queues one input behind it.
+func filteredEngine(t *testing.T) (engine, func()) {
+	t.Helper()
+	e := newEngine().(*epollEngine)
+	if err := e.Init(engineConfig{EventFd: -1}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Close)
+	e.listenFd = -1
+	pipe := func() (r, w int) {
+		var fds [2]int
+		if err := syscall.Pipe2(fds[:], syscall.O_NONBLOCK|syscall.O_CLOEXEC); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { syscall.Close(fds[0]) })
+		return fds[0], fds[1]
+	}
+	hung, w := pipe()
+	syscall.Close(w)
+	e.epollAdd(int32(hung), epollet)
+	r, w := pipe()
+	t.Cleanup(func() { syscall.Close(w) })
+	if _, err := syscall.Write(w, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	return e, func() {
+		fd, err := syscall.Dup(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { syscall.Close(fd) })
+		e.epollAdd(int32(fd), epollin|epollet)
+	}
+}

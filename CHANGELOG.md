@@ -5,6 +5,23 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Check before upgrading
+
+- Wing on Linux: if busy workers share their cores with other busy processes,
+  p99 latency can rise while the median falls. With 16 workers and a load
+  generator on the same 16 vCPUs, 32 clients saw p99 go from 196 to 344 µs and
+  the median from 42 to 32 µs. With 4 workers there, p99 did not rise. The
+  default is one worker per CPU; `KRUDA_WORKERS` changes it.
+- Wing on Linux: when all routes run inline, a stalled client can be closed up
+  to about two seconds after its timeout instead of about one.
+
+### Changed
+
+- Wing on Linux no longer yields its thread after every empty poll when all
+  routes run inline. On a 16-vCPU host, one keep-alive client sending small
+  requests in turn gets about 45% more per second (46,400 to 68,400 with 4
+  workers).
+
 ### Fixed
 
 - Wing no longer closes clients that sent their request in time when a handler
@@ -13,6 +30,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   handled.
 - Wing no longer accepts a request completed after `ReadTimeout` because a
   handler was running when the time ran out and the event loop then went idle.
+- Idle Wing workers on Linux no longer hold every Go processor. With the default
+  of one worker per CPU and inline routes, timers and background goroutines in
+  the same process could run 10 to 20 ms late. With more workers than
+  processors, as in a container with a CPU limit, new connections could wait
+  that long too. Clients that pause between requests now cost much less CPU: 32
+  clients pausing 1 ms used 0.16 s instead of 0.94 s of it in the same test with
+  4 workers. Workers that stay busy can still delay timers.
 - `SendBytesWithType` and `SendBytesWithTypeBytes` with a JSON content type
   copy the body once on Wing instead of twice, and no longer allocate a new
   buffer for each inline response over 64 KiB. The caller can still reuse its

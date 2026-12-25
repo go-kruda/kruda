@@ -579,7 +579,7 @@ func newWorker(id, listenFd int, cfg WingConfig, handler transport.Handler, conn
 	if cfg.ReadTimeout > 0 || cfg.WriteTimeout > 0 || cfg.IdleTimeout > 0 {
 		waitMillis = 1000
 	}
-	if err := eng.Init(engineConfig{WaitTimeoutMillis: waitMillis, RingSize: cfg.RingSize, PipeW: wakeW, EventFd: wakeR, RawMode: !cfg.needsAsync()}); err != nil {
+	if err := eng.Init(engineConfig{WaitTimeoutMillis: waitMillis, RingSize: cfg.RingSize, PipeW: wakeW, EventFd: wakeR, InlineOnly: !cfg.needsAsync()}); err != nil {
 		closeFd(wakeR)
 		if wakeW != wakeR {
 			closeFd(wakeW)
@@ -845,7 +845,7 @@ func (w *worker) dropLingerQueue() {
 }
 
 // sweepTimeouts closes connections that have exceeded their timeout.
-// Called once per second, and again when a backlog it spared connections for
+// Called every second or two, and again when a backlog it spared connections for
 // is gone — zero cost when no timeouts configured.
 func (w *worker) sweepTimeouts(now int64) {
 	w.excused = false
@@ -903,7 +903,7 @@ func (w *worker) setReadDeadline(c *conn, now int64) {
 }
 
 // readExpired reports whether the request on c completed after its read
-// deadline, which sweepTimeouts can be up to a second late to notice. A deadline
+// deadline, which sweepTimeouts can be up to two seconds late to notice. A deadline
 // that passed while handlers held this worker does not count: the input may
 // have been waiting in the socket since before it. Other stalls, such as a slow
 // disk in sendfile, still count, and so does an upload too large for the socket
@@ -1891,7 +1891,7 @@ func (w *worker) directSend(c *conn) {
 		if stream.remaining > 0 {
 			if !stream.reading {
 				stream.reading = true
-				// Raw epoll waits must release the scheduler once this worker reads asynchronously.
+				// Waits must yield to other goroutines once this worker reads asynchronously.
 				if engine, ok := w.eng.(interface{ enableAsync() }); ok {
 					engine.enableAsync()
 				}

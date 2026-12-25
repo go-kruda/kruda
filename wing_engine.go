@@ -42,7 +42,7 @@ type engineConfig struct {
 	RingSize          uint32
 	PipeW             int  // legacy (darwin)
 	EventFd           int  // eventfd for wake (linux)
-	RawMode           bool // use RawSyscall for epoll_wait (requires LockOSThread)
+	InlineOnly        bool // no handler runs on another goroutine, so waiting need not yield to one
 }
 
 // event is a completed I/O event from the kernel.

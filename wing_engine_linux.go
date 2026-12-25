@@ -35,9 +35,10 @@ type epollEngine struct {
 	pollFile          *os.File
 	pollConn          syscall.RawConn
 	evfd              int // eventfd for wake (replaces pipe pair)
-	rawMode           bool
+	inlineOnly        bool
 	wakeup            int32
-	idle              int32
+	idle              int32 // empty polls in a row
+	unyielded         int32 // empty polls since the last yield
 	connPtrs          map[int32]unsafe.Pointer
 	listenFd          int
 	epevs             []epollEvent // elastic event list
@@ -58,12 +59,12 @@ func (e *epollEngine) Init(cfg engineConfig) error {
 	}
 	e.epfd = epfd
 	e.evfd = cfg.EventFd
-	e.rawMode = cfg.RawMode
+	e.inlineOnly = cfg.InlineOnly
 	if runtime.GOMAXPROCS(0) == 1 {
-		// A raw blocking syscall can hold the only P needed by timers and the
-		// goroutine that wakes this worker. Let Go park it on the epoll fd.
-		// If nested epoll is unavailable, still let Go reclaim the P.
-		e.rawMode = false
+		// A blocking syscall can hold the only P needed by timers and the
+		// goroutine that wakes this worker until Go reclaims it. Let Go park
+		// the worker on the epoll fd instead, if nested epoll is available.
+		e.inlineOnly = false
 		if syscall.SetNonblock(epfd, true) == nil {
 			e.pollFile = os.NewFile(uintptr(epfd), "wing-epoll")
 			if e.pollFile.SetReadDeadline(time.Time{}) == nil {
@@ -124,6 +125,11 @@ func (e *epollEngine) Detach(fd int32) {
 
 func (e *epollEngine) setWaitTimeout(ms int) { e.waitTimeoutMillis = ms }
 
+// yieldEvery bounds the empty polls between yields. A yield hands this locked
+// thread's P over and back, which costs more than a small request, but a worker
+// that never blocks must still let timers and other goroutines run.
+const yieldEvery = 1024
+
 func (e *epollEngine) Wait(events []event) (int, error) {
 	// Adaptive: non-blocking first when busy, block when idle.
 	msec := 0
@@ -133,22 +139,21 @@ func (e *epollEngine) Wait(events []event) (int, error) {
 			msec = e.waitTimeoutMillis
 		}
 	}
-	n, err := e.waitWithTimeout(events, msec, e.rawMode)
+	n, err := e.WaitFor(events, msec)
 	if n > 0 {
 		e.idle = 0
 	} else {
 		e.idle++
 		if msec == 0 && e.idle <= 64 {
-			runtime.Gosched()
+			e.unyielded++
+			// Also yield once when about to go idle.
+			if !e.inlineOnly || e.idle == 64 || e.unyielded >= yieldEvery {
+				e.unyielded = 0
+				runtime.Gosched()
+			}
 		}
 	}
 	return n, err
-}
-
-// WaitFor blocks only through the scheduler: Shutdown calls it while the
-// goroutine that would wake it may need this thread's P.
-func (e *epollEngine) WaitFor(events []event, ms int) (int, error) {
-	return e.waitWithTimeout(events, ms, false)
 }
 
 func (e *epollEngine) filled() int { return e.full }
@@ -158,7 +163,10 @@ func (e *epollEngine) StopAccept() {
 	e.listenFd = -1
 }
 
-func (e *epollEngine) waitWithTimeout(events []event, msec int, raw bool) (int, error) {
+// WaitFor blocks only in ways that let Go give this thread's P to others: the
+// timers of the app may need it, and so may the goroutine that would wake the
+// worker.
+func (e *epollEngine) WaitFor(events []event, msec int) (int, error) {
 	kernelEvents := e.epevs
 	if len(kernelEvents) > len(events) {
 		kernelEvents = kernelEvents[:len(events)]
@@ -168,7 +176,7 @@ func (e *epollEngine) waitWithTimeout(events []event, msec int, raw bool) (int, 
 	if msec != 0 && e.pollConn != nil {
 		n, err = e.pollWait(kernelEvents, msec)
 	} else {
-		n, err = epollWait(e.epfd, kernelEvents, msec, raw)
+		n, err = epollWait(e.epfd, kernelEvents, msec)
 	}
 	if err != nil {
 		return 0, err
@@ -304,10 +312,10 @@ func (e *epollEngine) epollModPtr(fd int32, events uint32) {
 	e.epollMod(fd, events)
 }
 
-func epollWait(epfd int, events []epollEvent, msec int, raw bool) (int, error) {
+func epollWait(epfd int, events []epollEvent, msec int) (int, error) {
 	var n uintptr
 	var errno syscall.Errno
-	if raw || msec == 0 { // a call that cannot block need not hand over the P
+	if msec == 0 { // a call that cannot block need not hand over the P
 		n, _, errno = syscall.RawSyscall6(
 			syscall.SYS_EPOLL_PWAIT,
 			uintptr(epfd),
@@ -332,7 +340,7 @@ func epollWait(epfd int, events []epollEvent, msec int, raw bool) (int, error) {
 	return int(n), nil
 }
 
-func (e *epollEngine) enableAsync() { e.rawMode = false }
+func (e *epollEngine) enableAsync() { e.inlineOnly = false }
 
 func (e *epollEngine) pollWait(events []epollEvent, ms int) (int, error) {
 	var deadline time.Time
@@ -345,7 +353,7 @@ func (e *epollEngine) pollWait(events []epollEvent, ms int) (int, error) {
 	var n int
 	var pollErr error
 	err := e.pollConn.Read(func(fd uintptr) bool {
-		n, pollErr = epollWait(int(fd), events, 0, false)
+		n, pollErr = epollWait(int(fd), events, 0)
 		return n != 0 || pollErr != nil
 	})
 	if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {

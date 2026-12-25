@@ -1699,8 +1699,17 @@ func (w *worker) dispatchAccumulated(c *conn, req *wingRequest, f Preset) {
 	}
 }
 
+// countFileRead tells the engine that a file read started or ended. Its waits
+// must yield to other goroutines in between.
+func (w *worker) countFileRead(delta int) {
+	if e, ok := w.eng.(interface{ fileRead(delta int) }); ok {
+		e.fileRead(delta)
+	}
+}
+
 func (w *worker) handleDone(msg doneMsg) {
 	if msg.readStream != nil {
+		w.countFileRead(-1)
 		c := w.conns[msg.fd]
 		if c == nil || c.fileStream != msg.readStream {
 			return
@@ -1891,10 +1900,7 @@ func (w *worker) directSend(c *conn) {
 		if stream.remaining > 0 {
 			if !stream.reading {
 				stream.reading = true
-				// Waits must yield to other goroutines once this worker reads asynchronously.
-				if engine, ok := w.eng.(interface{ enableAsync() }); ok {
-					engine.enableAsync()
-				}
+				w.countFileRead(1)
 				n := int(min(int64(32*1024), stream.remaining))
 				if cap(stream.buf) < n {
 					stream.buf = make([]byte, n)

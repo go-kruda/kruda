@@ -23,7 +23,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Wing on Linux no longer yields its thread after every empty poll when all
   routes run inline. On a 16-vCPU host, one keep-alive client sending small
   requests in turn gets about 45% more per second (46,400 to 68,400 with 4
-  workers).
+  workers). While a worker streams a file it cannot hand to `sendfile`, such as
+  one from an `embed.FS`, it still yields after each empty poll.
 
 ### Fixed
 

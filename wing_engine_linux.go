@@ -36,6 +36,7 @@ type epollEngine struct {
 	pollConn          syscall.RawConn
 	evfd              int // eventfd for wake (replaces pipe pair)
 	inlineOnly        bool
+	reads             int // see fileRead
 	wakeup            int32
 	idle              int32 // empty polls in a row
 	unyielded         int32 // empty polls since the last yield
@@ -147,7 +148,7 @@ func (e *epollEngine) Wait(events []event) (int, error) {
 		if msec == 0 && e.idle <= 64 {
 			e.unyielded++
 			// Also yield once when about to go idle.
-			if !e.inlineOnly || e.idle == 64 || e.unyielded >= yieldEvery {
+			if !e.inlineOnly || e.reads > 0 || e.idle == 64 || e.unyielded >= yieldEvery {
 				e.unyielded = 0
 				runtime.Gosched()
 			}
@@ -340,7 +341,8 @@ func epollWait(epfd int, events []epollEvent, msec int) (int, error) {
 	return int(n), nil
 }
 
-func (e *epollEngine) enableAsync() { e.inlineOnly = false }
+// fileRead counts the file reads in flight. Their goroutines need the P soon.
+func (e *epollEngine) fileRead(delta int) { e.reads += delta }
 
 func (e *epollEngine) pollWait(events []epollEvent, ms int) (int, error) {
 	var deadline time.Time

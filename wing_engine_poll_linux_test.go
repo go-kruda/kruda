@@ -1,6 +1,8 @@
 package kruda
 
 import (
+	"io"
+	"net/http"
 	"runtime"
 	"slices"
 	"sync"
@@ -136,5 +138,70 @@ func TestWingBusyWorkerYields(t *testing.T) {
 	}
 	if !ran.Load() {
 		t.Errorf("another goroutine did not run in %d polls", 2*yieldEvery)
+	}
+}
+
+// TestWingYieldsOnlyDuringFileReads streams a file whose read blocks. The
+// worker must yield for it, and stop once the read ends, client or not.
+func TestWingYieldsOnlyDuringFileReads(t *testing.T) {
+	for _, hangup := range []bool{false, true} {
+		files := &blockingFS{entered: make(chan struct{}), gate: make(chan struct{})}
+		release := sync.OnceFunc(func() { close(files.gate) })
+		tr := NewWingTransport(WingConfig{Workers: 1, DefaultPreset: Bolt})
+		app := New(Wing())
+		app.transport = tr
+		app.StaticFS("/assets", files)
+		var reads atomic.Int64
+		app.Get("/reads", func(c *Ctx) error { // on the worker's goroutine
+			reads.Store(int64(tr.workers[0].eng.(*epollEngine).reads))
+			return c.Text("ok")
+		})
+		app.Compile()
+		addr, stop := startSmokeApp(t, app, "/reads")
+		func() {
+			defer stop()
+			defer release()
+			probe, pr := framingDial(t, addr)
+			_ = probe.SetDeadline(time.Now().Add(10 * time.Second))
+			inFlight := func() int64 {
+				t.Helper()
+				if _, err := io.WriteString(probe, "GET /reads HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
+					t.Fatal(err)
+				}
+				resp, err := http.ReadResponse(pr, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+				return reads.Load()
+			}
+			conn, br := framingDial(t, addr)
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			if _, err := io.WriteString(conn, "GET /assets/asset.bin HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			<-files.entered
+			if n := inFlight(); n != 1 {
+				t.Errorf("hangup %v: %d reads in flight while one blocks, want 1", hangup, n)
+			}
+			if hangup {
+				conn.Close()
+			}
+			release()
+			if !hangup {
+				resp, err := http.ReadResponse(br, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if body, err := io.ReadAll(resp.Body); err != nil || string(body) != "x" {
+					t.Fatalf("body %q, err %v", body, err)
+				}
+			}
+			for end := time.Now().Add(5 * time.Second); inFlight() != 0; time.Sleep(time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("hangup %v: still counted as reading after the read ended", hangup)
+				}
+			}
+		}()
 	}
 }

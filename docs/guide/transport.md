@@ -64,7 +64,7 @@ servers. Two things to set:
 ```go
 app := kruda.New(
     kruda.WithTrustProxy(true),
-    kruda.WithTrustedProxies("10.0.0.2"), // exact IP of the reverse proxy
+    kruda.WithTrustedProxies("10.0.0.2"), // IP or CIDR range of the reverse proxy
 )
 ```
 

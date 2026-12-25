@@ -28,7 +28,7 @@ type NetHTTPConfig struct {
 	IdleTimeout    time.Duration
 	MaxBodySize    int
 	MaxHeaderBytes int      // maps to http.Server.MaxHeaderBytes
-	TrustedProxies []string // exact proxy IP allowlist; empty trusts no peer
+	TrustedProxies []string // proxy IPs and CIDR ranges; empty trusts no peer
 	TrustProxy     bool     // only trust X-Forwarded-For/X-Real-IP when true
 	TLSCertFile    string   // path to TLS certificate file
 	TLSKeyFile     string   // path to TLS private key file

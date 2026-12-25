@@ -27,7 +27,7 @@ type FastHTTPConfig struct {
 	IdleTimeout    time.Duration
 	MaxBodySize    int
 	Concurrency    int
-	TrustedProxies []string // exact proxy IP allowlist; empty trusts no peer
+	TrustedProxies []string // proxy IPs and CIDR ranges; empty trusts no peer
 	TrustProxy     bool
 }
 

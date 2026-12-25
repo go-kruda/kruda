@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/netip"
 	"os"
@@ -392,10 +393,15 @@ type worker struct {
 	trustProxy      bool
 	proxyPolicy     transport.ProxyPolicy
 	sweepAt         int64 // next sweep unix nano
+	readFloor       int64 // no live read deadline is before this: see setReadDeadline
 	now             int64 // unix nano cached once per event batch
 	busyUntil       int64 // when the last inline handler returned
-	stallFrom       int64 // start of the previous batch, and
-	stallTo         int64 // end of its last handler: see readExpired
+	stallFrom       int64 // input that had arrived by then was delivered before this batch
+	stallTo         int64 // end of the last handler before this batch: see readExpired
+	backlog         bool  // the kernel filled this batch, so more input may be waiting
+	excused         bool  // the last sweep spared a connection for the backlog
+	lapFrom         int64 // start of the full batch the current lap counts from,
+	lapLeft         int   // and the batches until everything ready then is delivered
 	// dispatchWG tracks Spawn and Takeover goroutines so cleanup() can wait
 	// for in-flight RawSyscall(SYS_WRITE) / blocking syscall.Write calls to
 	// finish before closing fds. Pool goroutines are tracked separately by
@@ -573,7 +579,7 @@ func newWorker(id, listenFd int, cfg WingConfig, handler transport.Handler, conn
 	if cfg.ReadTimeout > 0 || cfg.WriteTimeout > 0 || cfg.IdleTimeout > 0 {
 		waitMillis = 1000
 	}
-	if err := eng.Init(engineConfig{WaitTimeoutMillis: waitMillis, RingSize: cfg.RingSize, PipeW: wakeW, EventFd: wakeR, RawMode: !cfg.needsAsync()}); err != nil {
+	if err := eng.Init(engineConfig{WaitTimeoutMillis: waitMillis, RingSize: cfg.RingSize, PipeW: wakeW, EventFd: wakeR, InlineOnly: !cfg.needsAsync()}); err != nil {
 		closeFd(wakeR)
 		if wakeW != wakeR {
 			closeFd(wakeW)
@@ -683,26 +689,33 @@ func (w *worker) ioLoop(shutdown *atomic.Bool) {
 	hasClock := hasTimeout || w.bucket != nil
 	if hasTimeout {
 		w.sweepAt = time.Now().UnixNano() + int64(time.Second)
+		w.readFloor = math.MaxInt64
 	}
 
-	backlog := false // the last batch was full, so input may have waited since the one before it
+	drained := false // the last poll found nothing
 	for !shutdown.Load() {
 		w.drainCompletions()
 
-		n, err := w.eng.Wait(w.events[:])
-		if err != nil {
+		var n int
+		var err error
+		// A wait that blocks would carry the excuse for a backlog or a handler
+		// run to input that arrives long after it. See what is ready first,
+		// unless no read deadline can have passed during that run.
+		poll := w.readTimeout > 0 && (w.backlog || w.busyUntil > max(w.now, w.readFloor) && !drained)
+		if poll {
+			n, err = w.eng.WaitFor(w.events[:], 0)
+		} else {
+			n, err = w.eng.Wait(w.events[:])
+		}
+		if err != nil && (poll || err != syscall.EINTR) {
 			if shutdown.Load() {
 				break
 			}
-			continue
+			continue // an interrupted poll shows nothing about what is ready
 		}
+		drained = poll && n == 0
 		if hasClock {
-			if !backlog {
-				w.stallFrom = w.now
-			}
-			w.stallTo = w.busyUntil
-			w.now = time.Now().UnixNano()
-			backlog = n == len(w.events)
+			w.startBatch()
 		}
 		for i := 0; i < n; i++ {
 			w.handleEvent(w.events[i])
@@ -710,13 +723,41 @@ func (w *worker) ioLoop(shutdown *atomic.Bool) {
 		}
 		w.tickLinger()
 		if hasTimeout {
-			if w.now >= w.sweepAt {
+			if w.now >= w.sweepAt || w.excused && !w.backlog {
 				w.sweepTimeouts(w.now)
 				w.sweepAt = w.now + int64(time.Second)
 			}
 		}
 	}
 	w.cleanup()
+}
+
+// startBatch sets the batch clock and the stall window for the events the
+// engine just returned.
+//
+// A batch with room took everything that was ready. After a full one, input
+// ready at its start can still be waiting, but engines deliver in the order
+// sockets became ready, so it is through once as many events as could have been
+// ready then are. Counting those batches, a lap, keeps stallFrom moving when
+// every batch is full, or an overloaded worker would never time a client out.
+func (w *worker) startBatch() {
+	if w.lapLeft > 0 {
+		w.lapLeft--
+	}
+	if !w.backlog {
+		w.stallFrom, w.lapLeft = w.now, 0
+	} else if w.lapLeft == 0 {
+		w.stallFrom = w.lapFrom
+	}
+	w.stallTo = w.busyUntil
+	w.now = time.Now().UnixNano()
+	full := w.eng.filled()
+	w.backlog = full > 0
+	if w.backlog && w.lapLeft == 0 {
+		// Up to a read and a write event per connection, the listener and a wake.
+		ready := 2*len(w.conns) + 2
+		w.lapFrom, w.lapLeft = w.now, (ready+full-1)/full
+	}
 }
 
 // monoBase anchors monoNow, a monotonic clock: a wall-clock step back must not
@@ -804,11 +845,17 @@ func (w *worker) dropLingerQueue() {
 }
 
 // sweepTimeouts closes connections that have exceeded their timeout.
-// Called at most once per second — zero cost when no timeouts configured.
+// Called every second or two, and again when a backlog it spared connections for
+// is gone — zero cost when no timeouts configured.
 func (w *worker) sweepTimeouts(now int64) {
+	w.excused = false
+	w.readFloor = math.MaxInt64
 	for _, c := range w.conns {
 		if c.lingerUntil > 0 {
 			continue // sweepLinger's
+		}
+		if c.readDeadline > 0 {
+			w.readFloor = min(w.readFloor, c.readDeadline)
 		}
 		if c.pending > 0 {
 			continue // handler in flight — don't close
@@ -816,12 +863,17 @@ func (w *worker) sweepTimeouts(now int64) {
 		sending := c.sending()
 		// Read timeout: partial request sitting too long. Its clock restarts while
 		// a reply is being sent, because nothing is read then, body bytes excepted.
+		// After a full batch the rest of the request may still be waiting for its
+		// event, so readExpired has the say, as it will when that event comes.
 		if w.readTimeout > 0 && c.readDeadline > 0 {
 			if sending && c.bodyNeed == 0 {
-				c.readDeadline = now + w.readTimeout
+				w.setReadDeadline(c, now)
 			} else if now > c.readDeadline {
-				w.retire(c)
-				continue
+				if !w.backlog || w.readExpired(c) {
+					w.retire(c)
+					continue
+				}
+				w.excused = true
 			}
 		}
 		// Idle timeout covers a stalled upload when no read deadline is set.
@@ -829,8 +881,9 @@ func (w *worker) sweepTimeouts(now int64) {
 		// sending is bounded by WriteTimeout instead, as in net/http: the kernel
 		// send buffer can hold seconds of data for a slow reader, so the time
 		// since the last write does not show whether the client is reading.
-		readingBody := c.bodyNeed > 0 && w.readTimeout > 0 && c.readDeadline > 0
-		if w.idleTimeout > 0 && c.readN == 0 && !readingBody && !sending && now-max(c.lastActive, c.lastSent) > w.idleTimeout {
+		// Nor is a connection idle when its read deadline was just excused above.
+		reading := w.readTimeout > 0 && c.readDeadline > 0 && (c.bodyNeed > 0 || now > c.readDeadline)
+		if w.idleTimeout > 0 && c.readN == 0 && !reading && !sending && now-max(c.lastActive, c.lastSent) > w.idleTimeout {
 			w.retire(c)
 			continue
 		}
@@ -841,8 +894,16 @@ func (w *worker) sweepTimeouts(now int64) {
 	}
 }
 
+// setReadDeadline gives c a whole read timeout from now. It keeps readFloor a
+// lower bound on the live deadlines, whatever the clock did since the last
+// sweep, which raises the bound again.
+func (w *worker) setReadDeadline(c *conn, now int64) {
+	c.readDeadline = now + w.readTimeout
+	w.readFloor = min(w.readFloor, c.readDeadline)
+}
+
 // readExpired reports whether the request on c completed after its read
-// deadline, which sweepTimeouts can be up to a second late to notice. A deadline
+// deadline, which sweepTimeouts can be up to two seconds late to notice. A deadline
 // that passed while handlers held this worker does not count: the input may
 // have been waiting in the socket since before it. Other stalls, such as a slow
 // disk in sendfile, still count, and so does an upload too large for the socket
@@ -933,7 +994,7 @@ func (w *worker) handleAccept(ev event) {
 		}
 		c.lastActive = now
 		if w.readTimeout > 0 {
-			c.readDeadline = now + w.readTimeout
+			w.setReadDeadline(c, now)
 		}
 	}
 	w.conns[fd] = c
@@ -1054,7 +1115,7 @@ func (w *worker) tryParse(c *conn) {
 		req, consumed, ok := parseHTTPRequestFast(c.readBuf[:c.readN], w.limits)
 		if !ok {
 			if w.readTimeout > 0 && c.readDeadline == 0 {
-				c.readDeadline = time.Now().UnixNano() + w.readTimeout // the batch clock can be older than a send
+				w.setReadDeadline(c, time.Now().UnixNano()) // the batch clock can be older than a send
 			}
 			if c.readN < len(c.readBuf) {
 				// Buffer has room — classify to decide whether to wait or error.
@@ -1192,6 +1253,7 @@ func (w *worker) tryParse(c *conn) {
 				resp := acquireResponseFor(req)
 				resp.responseMode = f.ResponseMode
 				resp.sendFileEnabled = true
+				resp.out = c.sendBuf
 				start := time.Now().UnixNano()
 				w.serveRoute(resp, req, f)
 				w.busyUntil = time.Now().UnixNano()
@@ -1222,7 +1284,7 @@ func (w *worker) tryParse(c *conn) {
 				}
 				if resp.jsonFast {
 					c.keepAlive = req.keepAlive
-					c.sendBuf = resp.appendJSONTo(c.sendBuf)
+					c.sendBuf = resp.appendJSONTo(resp.out)
 					releaseResponse(resp)
 					releaseRequest(req)
 					break
@@ -1637,8 +1699,17 @@ func (w *worker) dispatchAccumulated(c *conn, req *wingRequest, f Preset) {
 	}
 }
 
+// countFileRead tells the engine that a file read started or ended. Its waits
+// must yield to other goroutines in between.
+func (w *worker) countFileRead(delta int) {
+	if e, ok := w.eng.(interface{ fileRead(delta int) }); ok {
+		e.fileRead(delta)
+	}
+}
+
 func (w *worker) handleDone(msg doneMsg) {
 	if msg.readStream != nil {
+		w.countFileRead(-1)
 		c := w.conns[msg.fd]
 		if c == nil || c.fileStream != msg.readStream {
 			return
@@ -1829,10 +1900,7 @@ func (w *worker) directSend(c *conn) {
 		if stream.remaining > 0 {
 			if !stream.reading {
 				stream.reading = true
-				// Raw epoll waits must release the scheduler once this worker reads asynchronously.
-				if engine, ok := w.eng.(interface{ enableAsync() }); ok {
-					engine.enableAsync()
-				}
+				w.countFileRead(1)
 				n := int(min(int64(32*1024), stream.remaining))
 				if cap(stream.buf) < n {
 					stream.buf = make([]byte, n)
@@ -1909,7 +1977,7 @@ func (w *worker) directSend(c *conn) {
 	if c.readDeadline > 0 {
 		// Nothing was read during the send, so a partial request behind it
 		// gets its whole interval from here.
-		c.readDeadline = time.Now().UnixNano() + w.readTimeout // the batch clock can be older than the send
+		w.setReadDeadline(c, time.Now().UnixNano()) // the batch clock can be older than the send
 	}
 	if c.readN > 0 {
 		w.parseAfterSend(c)
@@ -2186,6 +2254,7 @@ func (w *worker) takeoverLoop(first *wingRequest, fd int32, f *os.File, g *takeo
 		} else {
 			// Handle request.
 			resp := acquireResponseFor(req)
+			resp.out = out[:0]
 			func() {
 				defer func() {
 					if r := recover(); r != nil {

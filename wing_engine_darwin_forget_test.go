@@ -34,3 +34,29 @@ func TestKqueueCloseDropsQueuedRegistration(t *testing.T) {
 
 // watchTestConn registers c's socket for input, as a linger does.
 func watchTestConn(e engine, c *conn) { e.SubmitRecv(c.fd, nil, 0) }
+
+// filteredEngine returns an engine with a wake queued, which it handles
+// itself, and a func that queues one input behind it.
+func filteredEngine(t *testing.T) (engine, func()) {
+	t.Helper()
+	e := newEngine()
+	if err := e.Init(engineConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Close)
+	e.PostWake()
+	r, w, err := createPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Close(r) })
+	syscall.Close(w) // every copy of r reads EOF
+	return e, func() {
+		fd, err := syscall.Dup(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { syscall.Close(fd) })
+		e.SubmitRecv(int32(fd), make([]byte, 1), 0)
+	}
+}

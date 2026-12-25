@@ -1293,6 +1293,7 @@ func acquireResponse() *wingResponse {
 	r.headers.reset()
 	r.body = r.body[:0]
 	r.buf = r.buf[:0]
+	r.out = nil
 	r.staticResp, r.staticClose = nil, false
 	r.rawHeaders = false
 	r.jsonFast, r.jsonBody = false, nil
@@ -1338,6 +1339,7 @@ func releaseResponse(r *wingResponse) {
 	r.fileSize = 0
 	r.fileStream = nil
 	r.headers.reset()
+	r.out = nil
 	if cap(r.buf) > 65536 {
 		r.buf = make([]byte, 0, 2048)
 	} else {
@@ -1362,6 +1364,7 @@ type wingResponse struct {
 	headers           wingHeaders
 	body              []byte
 	buf               []byte // scratch buffer for serialization
+	out               []byte // output the response is appended to, when known before the handler runs; see setJSONCopy
 	jsonBuf           bytes.Buffer
 	staticResp        []byte // pre-built full response (if set, buildZeroCopy returns this)
 	staticClose       bool   // staticResp asks to close the connection
@@ -1544,10 +1547,25 @@ func (r *wingResponse) SetJSON(status int, data []byte) {
 	r.jsonFast, r.jsonBody = true, data
 }
 
-// setJSONCopy is SetJSON for bytes the caller may reuse once it returns.
+// setJSONCopy is SetJSON for bytes the caller may reuse once it returns. The
+// copy goes behind r.out, where appendJSONTo would put it, so the body is
+// copied once. The header waits for appendJSONTo: the status or the body can
+// still change.
 func (r *wingResponse) setJSONCopy(status int, data []byte) {
-	r.body = append(r.body[:0], data...)
-	r.SetJSON(status, r.body)
+	if r.headRequest || statusHasNoBody(status) {
+		// Not sent, so it must not grow a buffer the connection keeps.
+		r.body = append(r.body[:0], data...)
+		r.SetJSON(status, r.body)
+		return
+	}
+	// A nil r.out gets a buffer of its own. r.buf would go back to the pool
+	// with this response while a connection still sends from it.
+	header := jsonHeaderLen(wingStatusLine(status), dateHdr(), len(data))
+	r.out = growForAppend(r.out, header+len(data))
+	start := len(r.out) + header
+	body := r.out[start : start+len(data) : start+len(data)]
+	copy(body, data)
+	r.SetJSON(status, body)
 }
 func (r *wingResponse) SetJSONStream(status int, enc func(buf *bytes.Buffer, v any) error, v any) error {
 	r.jsonBuf.Reset()
@@ -1690,24 +1708,12 @@ func (r *wingResponse) buildZeroCopy() []byte {
 		return b
 	}
 
-	// JSON fast path — status + Date + Content-Type:json + Content-Length + body
 	if r.jsonFast {
-		statusLine := wingStatusLine(r.status)
-		date := dateHdr()
-		b = growForAppend(b, len(statusLine)+len(date)+len(jsonHeaderContentLength)+contentLengthValueLen(len(r.jsonBody))+4+r.sentBodyLen(len(r.jsonBody)))
-		b = append(b, statusLine...)
-		b = append(b, date...)
-		if statusHasNoBody(r.status) {
-			b = append(b, jsonHeaderContentType...)
-		} else {
-			b = append(b, jsonHeaderContentLength...)
-			b = appendContentLengthValue(b, len(r.jsonBody))
-			b = append(b, "\r\n\r\n"...)
-			if !r.headRequest {
-				b = append(b, r.jsonBody...)
-			}
+		if r.out != nil {
+			b = r.out
 		}
-		r.buf = nil
+		b = r.appendJSONTo(b)
+		r.buf, r.out = nil, nil
 		return b
 	}
 
@@ -1896,10 +1902,25 @@ func (r *wingResponse) appendStringTo(b []byte) []byte {
 	return b
 }
 
+// jsonHeaderLen is the length of the header appendJSONTo writes for a body of n bytes.
+func jsonHeaderLen(statusLine, date []byte, n int) int {
+	return len(statusLine) + len(date) + len(jsonHeaderContentLength) + contentLengthValueLen(n) + 4
+}
+
+// appendJSONTo appends status + Date + Content-Type + Content-Length + body.
 func (r *wingResponse) appendJSONTo(b []byte) []byte {
 	statusLine := wingStatusLine(r.status)
 	date := dateHdr()
-	b = growForAppend(b, len(statusLine)+len(date)+len(jsonHeaderContentLength)+contentLengthValueLen(len(r.jsonBody))+4+r.sentBodyLen(len(r.jsonBody)))
+	header, sent := jsonHeaderLen(statusLine, date, len(r.jsonBody)), r.sentBodyLen(len(r.jsonBody))
+	b = growForAppend(b, header+sent)
+	if sent > 0 {
+		// Body first: setJSONCopy has often put it here already, and a header
+		// longer than the one it allowed for would overwrite its start.
+		start := len(b) + header
+		if body := b[start : start+sent]; &body[0] != &r.jsonBody[0] {
+			copy(body, r.jsonBody)
+		}
+	}
 	b = append(b, statusLine...)
 	b = append(b, date...)
 	if statusHasNoBody(r.status) {
@@ -1908,10 +1929,7 @@ func (r *wingResponse) appendJSONTo(b []byte) []byte {
 	b = append(b, jsonHeaderContentLength...)
 	b = appendContentLengthValue(b, len(r.jsonBody))
 	b = append(b, "\r\n\r\n"...)
-	if !r.headRequest {
-		b = append(b, r.jsonBody...)
-	}
-	return b
+	return b[:len(b)+sent]
 }
 
 // wingStatusLine returns the status line for status. A code without a standard

@@ -15,6 +15,7 @@ type kqueueEngine struct {
 	kqfd        int
 	changes     []syscall.Kevent_t
 	kevents     []syscall.Kevent_t
+	full        int // see filled
 
 	recvBufs map[int32]recvInfo
 	sendBufs map[int32][]byte
@@ -168,10 +169,11 @@ func (e *kqueueEngine) Wait(events []event) (int, error) {
 
 	n, err := syscall.Kevent(e.kqfd, changes, e.kevents[:maxEvents], e.waitTimeout)
 	if err != nil {
-		if err == syscall.EINTR {
-			return 0, nil
-		}
 		return 0, err
+	}
+	e.full = 0
+	if n == maxEvents {
+		e.full = n
 	}
 
 	count := 0
@@ -258,6 +260,8 @@ func (e *kqueueEngine) Wait(events []event) (int, error) {
 
 	return count, nil
 }
+
+func (e *kqueueEngine) filled() int { return e.full }
 
 func (e *kqueueEngine) WaitFor(events []event, ms int) (int, error) {
 	saved := e.waitTimeout

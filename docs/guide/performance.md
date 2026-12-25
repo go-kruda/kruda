@@ -369,7 +369,7 @@ short-header memory profile candidate.
 
 | Env Var | Default | Description |
 |---------|---------|-------------|
-| `KRUDA_WORKERS` | GOMAXPROCS | Number of epoll workers |
+| `KRUDA_WORKERS` | Number of CPUs, ignoring container CPU limits | Number of epoll workers |
 | `KRUDA_POOL_SIZE` | workers | Goroutine pool size per worker |
 | `KRUDA_READ_BUF_SIZE` | 8192 | Wing read buffer bytes per connection |
 

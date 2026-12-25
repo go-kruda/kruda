@@ -20,10 +20,15 @@ type engine interface {
 	SubmitPipeRecv(pipeFd int, buf []byte)
 	RegisterConn(fd int32, ptr unsafe.Pointer) // store *conn for pointer-in-epoll
 	PostWake()
+	// Wait returns syscall.EINTR, as WaitFor does, when a signal ended it.
 	Wait(events []event) (int, error)
 	// WaitFor waits at most ms milliseconds for events: 0 returns at once,
 	// and a negative ms waits until one arrives.
 	WaitFor(events []event, ms int) (int, error)
+	// filled returns the size of the last completed wait's kernel batch if full,
+	// so more may be ready, and 0 if it had room. The event count does not
+	// show it: an engine drops some kernel events and splits others.
+	filled() int
 	// StopAccept forgets the listener before it closes, so no later wait
 	// accepts on a number the kernel has since given to another socket.
 	StopAccept()
@@ -37,7 +42,7 @@ type engineConfig struct {
 	RingSize          uint32
 	PipeW             int  // legacy (darwin)
 	EventFd           int  // eventfd for wake (linux)
-	RawMode           bool // use RawSyscall for epoll_wait (requires LockOSThread)
+	InlineOnly        bool // no handler runs on another goroutine, so waiting need not yield to one
 }
 
 // event is a completed I/O event from the kernel.

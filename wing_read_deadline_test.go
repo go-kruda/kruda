@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -181,13 +182,34 @@ func TestWingReadTimeoutIgnoresServerDelay(t *testing.T) {
 
 type batchEngine struct {
 	mockEngine
-	wait func(call int, events []event) int
-	call int
+	wait    func(call int, events []event) int // -1 is a wait a signal ended
+	clocked func(call int)                     // if set, runs once the batch clock is set
+	call    int
+	polling bool // this wait must not block
+	full    int
 }
 
-func (e *batchEngine) Wait(events []event) (int, error) {
+func (e *batchEngine) Wait(events []event) (int, error) { return e.WaitFor(events, -1) }
+
+func (e *batchEngine) WaitFor(events []event, ms int) (int, error) {
 	e.call++
-	return e.wait(e.call, events), nil
+	e.polling = ms == 0
+	n := e.wait(e.call, events)
+	if n < 0 {
+		return 0, syscall.EINTR
+	}
+	e.full = 0
+	if n == len(events) {
+		e.full = n
+	}
+	return n, nil
+}
+
+func (e *batchEngine) filled() int {
+	if e.clocked != nil {
+		e.clocked(e.call)
+	}
+	return e.full
 }
 
 // TestWingServerDelayOutlastsOneBatch checks that input which did not fit in
@@ -196,7 +218,11 @@ func TestWingServerDelayOutlastsOneBatch(t *testing.T) {
 	w, _ := newTestWorker(0)
 	w.listenFd, w.evfd = -1, -1
 	w.readTimeout = int64(time.Hour)
-	c := newTestConn(7)
+	const base = 1 << 20 // fds nothing in the process has
+	for fd := int32(base); fd < base+200; fd++ {
+		w.conns[fd] = newTestConn(fd)
+	}
+	c := w.conns[base]
 	var stop atomic.Bool
 	w.eng = &batchEngine{wait: func(call int, events []event) int {
 		switch call {
@@ -213,6 +239,7 @@ func TestWingServerDelayOutlastsOneBatch(t *testing.T) {
 			if !w.readExpired(c) {
 				t.Error("still excused after a batch with room to spare")
 			}
+			clear(w.conns)
 			stop.Store(true)
 			return 0
 		}

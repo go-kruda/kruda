@@ -10,8 +10,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Wing on Linux: if busy workers share their cores with other busy processes,
   p99 latency can rise while the median falls. With 16 workers and a load
   generator on the same 16 vCPUs, 32 clients saw p99 go from 196 to 344 µs and
-  the median from 42 to 32 µs. With 4 workers there, p99 did not rise. The
-  default is one worker per CPU; `KRUDA_WORKERS` changes it.
+  the median from 42 to 32 µs. With 4 workers there, p99 did not rise.
+  Handlers that wait for another goroutine gained no throughput in the 16-worker
+  case: it was about 5% lower and p99 about 19% higher, in 7 of 10 rounds each.
+  The default is one worker per CPU, ignoring container CPU limits;
+  `KRUDA_WORKERS` changes it.
 - Wing on Linux: when all routes run inline, a stalled client can be closed up
   to about two seconds after its timeout instead of about one.
 

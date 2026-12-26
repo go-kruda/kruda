@@ -5,6 +5,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.9.5] — 2026-12-26
+
 ### Check before upgrading
 
 - Wing on Linux: if busy workers share their cores with other busy processes,
@@ -20,11 +22,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- Wing on Linux no longer yields its thread after every empty poll when all
-  routes run inline. On a 16-vCPU host, one keep-alive client sending small
-  requests in turn gets about 45% more per second (46,400 to 68,400 with 4
-  workers). While a worker streams a file it cannot hand to `sendfile`, such as
-  one from an `embed.FS`, it still yields after each empty poll.
+- On Linux, Wing yields less often when all routes run inline. Compared with
+  commit `1bbb632`, throughput rose from 46,400 to 68,400 requests per second
+  for one keep-alive client sending small requests sequentially to 4 workers
+  on a 16-vCPU host. While a file read is in flight, as when serving from an
+  `embed.FS` without `sendfile`, the worker still yields after every empty poll.
 
 ### Fixed
 

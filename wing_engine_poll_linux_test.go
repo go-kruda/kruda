@@ -107,8 +107,8 @@ func TestWingIdleWorkersFreeTheirPs(t *testing.T) {
 	}
 }
 
-// TestWingBusyWorkerYields keeps an engine from ever blocking on the only P.
-// Other goroutines must still run, without waiting for the runtime to preempt it.
+// Wake events keep the worker busy. Check the counter reset at the yield
+// boundary: Gosched doesn't guarantee that a particular goroutine runs next.
 func TestWingBusyWorkerYields(t *testing.T) {
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(2))
 	runtime.LockOSThread()
@@ -119,25 +119,33 @@ func TestWingBusyWorkerYields(t *testing.T) {
 	}
 	defer syscall.Close(fd)
 	e := newEngine().(*epollEngine)
-	if err := e.Init(engineConfig{EventFd: fd, InlineOnly: true}); err != nil {
+	if err := e.Init(engineConfig{EventFd: fd, InlineOnly: true, WaitTimeoutMillis: 1}); err != nil {
 		t.Fatal(err)
 	}
 	defer e.Close()
 	e.epollAdd(int32(fd), epollin|epollet)
 	runtime.GOMAXPROCS(1) // after Init, which would park the worker in Go's poller
-	var ran atomic.Bool
-	go ran.Store(true)
 	var events [8]event
-	for i := range 2 * yieldEvery {
+	empty, wakes := 0, 0
+	for i := range 3 * yieldEvery {
 		if i%32 == 0 { // an event resets the count of empty polls in a row
 			e.PostWake()
 		}
-		if _, err := e.Wait(events[:]); err != nil && err != syscall.EINTR {
+		n, err := e.Wait(events[:])
+		if err != nil && err != syscall.EINTR {
 			t.Fatal(err)
 		}
+		if n == 0 {
+			empty++
+		} else {
+			wakes++
+		}
+		if want := int32(empty % yieldEvery); e.unyielded != want {
+			t.Fatalf("poll %d: unyielded = %d, want %d after %d empty polls", i, e.unyielded, want, empty)
+		}
 	}
-	if !ran.Load() {
-		t.Errorf("another goroutine did not run in %d polls", 2*yieldEvery)
+	if wakes == 0 || empty < 2*yieldEvery {
+		t.Fatalf("expected wake events and at least two yield intervals, got %d wakes and %d empty polls", wakes, empty)
 	}
 }
 

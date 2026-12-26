@@ -30,15 +30,15 @@
 // Clients are identified by c.IP(), so the app's WithTrustProxy and
 // WithTrustedProxies settings apply. Setting TrustedProxies here replaces them
 // for the limiter only. Either way, forwarded chains are read from right to
-// left, and malformed or repeated headers fall back to the peer. CIDR is not
-// supported; list each proxy IP individually.
+// left, and malformed or repeated headers fall back to the peer. CIDR
+// ranges need a Kruda core release after v1.9.4.
 //
 // # Configuration
 //
 //   - Max / Window:     required limit and window
 //   - Algorithm:        "token_bucket" (default) or "sliding_window"
 //   - KeyFunc:          override default IP-based identifier
-//   - TrustedProxies:   exact proxy IPs allowed to set X-Forwarded-For
+//   - TrustedProxies:   proxy IPs and CIDR ranges allowed to set X-Forwarded-For
 //   - CleanupInterval:  expiry sweep interval (default 1 minute)
 //   - Store:            backing store (default in-memory)
 //   - Skip:             per-request bypass function

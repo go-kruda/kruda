@@ -17,6 +17,24 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `KRUDA_WORKERS` changes it.
 - Wing on Linux: when all routes run inline, a stalled client can be closed up
   to about two seconds after its timeout instead of about one.
+- CIDR ranges in `WithTrustedProxies`, a transport's `TrustedProxies` or
+  `ratelimit.Config.TrustedProxies` were ignored and now take effect. Search
+  those lists for a `/`. Any peer in a listed range can now choose the client
+  IP the app sees; remove the entry to keep the old behaviour. For peers in
+  the range, with `WithTrustProxy(true)` for the first two settings:
+
+  | Entry | `c.IP()` and the limiter's key before | after |
+  |---|---|---|
+  | `10.0.0.0/8` | the proxy's IP | the client IP from `X-Forwarded-For` or `X-Real-IP` |
+  | `10.0.0.5/8` (host bits set) | the proxy's IP | the proxy's IP; the entry is still ignored |
+  | `10.0.0.1` | the forwarded client IP | the forwarded client IP |
+
+### Added
+
+- Trusted proxies can be CIDR ranges such as `10.0.0.0/8` or `2001:db8::/32`,
+  beside exact IPs, on Wing, fasthttp and net/http. `contrib/ratelimit` accepts
+  them when the app uses this core release or later. `Ctx.IsTrustedProxy`, and
+  so the `contrib/ws` origin check, follows the same list.
 
 ### Changed
 

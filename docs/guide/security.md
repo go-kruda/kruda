@@ -104,8 +104,8 @@ Body and header limits are enforced on all transports, including Wing:
 - Bodies exceeding `BodyLimit` return **HTTP 413** before the handler runs.
 - Headers exceeding `HeaderLimit` return **HTTP 431**.
 - Chunked transfer-encoded bodies are rejected with **HTTP 501** on Wing (Wing does not dechunk; use a proxy).
-- `WithTrustProxy(true)` requires an exact-IP allowlist via `WithTrustedProxies`. An empty list trusts no peer. The limiter uses the same parsing rules with its own `TrustedProxies` configuration. XFF is scanned from the nearest hop; malformed or repeated forwarding fields fall back to the socket peer. Proxies must append the actual sender address or overwrite incoming headers.
-- Migration: applications previously using only `WithTrustProxy(true)` must add their proxy IPs with `WithTrustedProxies`. Direct transport users must also set `TrustedProxies` in the transport config.
+- `WithTrustProxy(true)` requires an allowlist of proxy IPs or CIDR ranges via `WithTrustedProxies`. Every address in a range can choose the client IP the app sees, so list only networks where nothing but your proxies can connect. An empty list trusts no peer. The limiter uses the same parsing rules with its own `TrustedProxies` configuration. XFF is scanned from the nearest hop; malformed or repeated forwarding fields fall back to the socket peer. Proxies must append the actual sender address or overwrite incoming headers.
+- Migration: applications previously using only `WithTrustProxy(true)` must add their proxy IPs or ranges with `WithTrustedProxies`. Direct transport users must also set `TrustedProxies` in the transport config.
 
 Timeouts are enforced at the transport level and apply during body accumulation as well as idle connections.
 

@@ -13,13 +13,38 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the median from 42 to 32 µs. With 4 workers there, p99 did not rise.
   Handlers that wait for another goroutine gained no throughput in the 16-worker
   case: it was about 5% lower and p99 about 19% higher, in 7 of 10 rounds each.
-  The default is one worker per CPU, ignoring container CPU limits;
-  `KRUDA_WORKERS` changes it.
+  `KRUDA_WORKERS` changes the number of workers.
 - Wing on Linux: when all routes run inline, a stalled client can be closed up
   to about two seconds after its timeout instead of about one.
+- Wing starts `runtime.GOMAXPROCS(0)` workers by default instead of
+  `runtime.NumCPU()`. This affects apps in a container with a CPU limit, and
+  apps that set `GOMAXPROCS`, unless they set `KRUDA_WORKERS` or
+  `WingConfig.Workers`; those still win. Measured on a 4-CPU Linux host:
+
+  | CPU limit | `GOMAXPROCS` set to | Workers before | after |
+  |---|---|---|---|
+  | none | not set | 4 | 4 |
+  | 0.5, 1 or 2 CPUs | not set | 4 | 2 |
+  | 2.5 or 3 CPUs | not set | 4 | 3 |
+  | any | 1 | 4 | 1 |
+
+  Go rounds the limit up and does not go below 2 unless the machine has one
+  CPU. These follow the worker count down:
+  - `kruda.Arrow` routes: `HandlerPoolSize` defaults to the worker count and
+    applies to each worker, so going from 4 workers to 2 takes the handlers
+    that can run at once from 16 to 4. When the pool and its queue are full,
+    clients get a 503. Set `KRUDA_POOL_SIZE` if those handlers wait on I/O.
+  - `WithMaxConnsPerIP` and `MaxInflightBodyBytes` are counted per worker, so
+    the total for the whole server is lower.
+  - An inline handler that blocks holds up a larger share of connections.
+
+  To keep the old count, set `KRUDA_WORKERS` to the number of CPUs. The count is
+  read once, when the app is created (`kruda.New`), so a later change to
+  `GOMAXPROCS` or to the container's limit does not change it.
 
 ### Changed
 
+- Wing's default worker count respects container CPU limits on Linux.
 - Wing on Linux no longer yields its thread after every empty poll when all
   routes run inline. On a 16-vCPU host, one keep-alive client sending small
   requests in turn gets about 45% more per second (46,400 to 68,400 with 4

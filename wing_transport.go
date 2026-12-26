@@ -68,8 +68,8 @@ func (c *WingConfig) needsAsync() bool {
 	return false
 }
 
-// Transport is the Wing async I/O transport. It pins one worker per CPU
-// (configurable via WingConfig.Workers), each running its own epoll/kqueue
+// Transport is the Wing async I/O transport. It starts GOMAXPROCS workers by
+// default (configurable via WingConfig.Workers), each running its own epoll/kqueue
 // loop on a dedicated OS thread. Implements transport.Transport and
 // transport.PresetConfigurator.
 type Transport struct {

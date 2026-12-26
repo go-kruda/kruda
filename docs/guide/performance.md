@@ -369,9 +369,14 @@ short-header memory profile candidate.
 
 | Env Var | Default | Description |
 |---------|---------|-------------|
-| `KRUDA_WORKERS` | Number of CPUs, ignoring container CPU limits | Number of epoll workers |
+| `KRUDA_WORKERS` | `GOMAXPROCS` | Number of Wing event-loop workers |
 | `KRUDA_POOL_SIZE` | workers | Goroutine pool size per worker |
 | `KRUDA_READ_BUF_SIZE` | 8192 | Wing read buffer bytes per connection |
+
+Go sets `GOMAXPROCS` from the CPU count and, on Linux, the container's CPU limit.
+A limit is rounded up, and Go does not go below 2 unless the machine has one CPU.
+Kruda reads it once, when the app is created, so a limit changed later needs a
+restart. `KRUDA_WORKERS` and `WingConfig.Workers` override it.
 
 Per-route dispatch env vars (`KRUDA_ASYNC`, `KRUDA_POOL_ROUTES`,
 `KRUDA_SPAWN_ROUTES`, `KRUDA_STATIC`) were removed in v1.3.0 — use route

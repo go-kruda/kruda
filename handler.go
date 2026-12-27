@@ -247,32 +247,32 @@ func finishTypedHandler[In any, Out any](app *App, validators []fieldValidator, 
 // Binds from param/query only (no body for GET).
 func Get[In any, Out any](app *App, path string, handler func(*C[In]) (*Out, error), opts ...RouteOption) {
 	h := buildTypedHandler[In, Out](app, "GET", path, handler, opts)
-	app.Get(path, h)
+	app.Get(path, h, opts...)
 }
 
 // Post registers a typed POST handler with pre-compiled binding and validation.
 func Post[In any, Out any](app *App, path string, handler func(*C[In]) (*Out, error), opts ...RouteOption) {
 	h := buildTypedHandler[In, Out](app, "POST", path, handler, opts)
-	app.Post(path, h)
+	app.Post(path, h, opts...)
 }
 
 // Put registers a typed PUT handler with pre-compiled binding and validation.
 func Put[In any, Out any](app *App, path string, handler func(*C[In]) (*Out, error), opts ...RouteOption) {
 	h := buildTypedHandler[In, Out](app, "PUT", path, handler, opts)
-	app.Put(path, h)
+	app.Put(path, h, opts...)
 }
 
 // Delete registers a typed DELETE handler with pre-compiled binding and validation.
 // Binds from param/query only (no body for DELETE).
 func Delete[In any, Out any](app *App, path string, handler func(*C[In]) (*Out, error), opts ...RouteOption) {
 	h := buildTypedHandler[In, Out](app, "DELETE", path, handler, opts)
-	app.Delete(path, h)
+	app.Delete(path, h, opts...)
 }
 
 // Patch registers a typed PATCH handler with pre-compiled binding and validation.
 func Patch[In any, Out any](app *App, path string, handler func(*C[In]) (*Out, error), opts ...RouteOption) {
 	h := buildTypedHandler[In, Out](app, "PATCH", path, handler, opts)
-	app.Patch(path, h)
+	app.Patch(path, h, opts...)
 }
 
 // GetX registers a short typed GET handler (no error return).
@@ -315,33 +315,33 @@ func PatchX[In any, Out any](app *App, path string, handler func(*C[In]) *Out, o
 func GroupGet[In any, Out any](g *Group, path string, handler func(*C[In]) (*Out, error), opts ...RouteOption) {
 	fullPath := joinPath(g.prefix, path)
 	h := buildTypedHandler[In, Out](g.app, "GET", fullPath, handler, opts)
-	g.Get(path, h)
+	g.Get(path, h, opts...)
 }
 
 // GroupPost registers a typed POST handler on a Group.
 func GroupPost[In any, Out any](g *Group, path string, handler func(*C[In]) (*Out, error), opts ...RouteOption) {
 	fullPath := joinPath(g.prefix, path)
 	h := buildTypedHandler[In, Out](g.app, "POST", fullPath, handler, opts)
-	g.Post(path, h)
+	g.Post(path, h, opts...)
 }
 
 // GroupPut registers a typed PUT handler on a Group.
 func GroupPut[In any, Out any](g *Group, path string, handler func(*C[In]) (*Out, error), opts ...RouteOption) {
 	fullPath := joinPath(g.prefix, path)
 	h := buildTypedHandler[In, Out](g.app, "PUT", fullPath, handler, opts)
-	g.Put(path, h)
+	g.Put(path, h, opts...)
 }
 
 // GroupDelete registers a typed DELETE handler on a Group.
 func GroupDelete[In any, Out any](g *Group, path string, handler func(*C[In]) (*Out, error), opts ...RouteOption) {
 	fullPath := joinPath(g.prefix, path)
 	h := buildTypedHandler[In, Out](g.app, "DELETE", fullPath, handler, opts)
-	g.Delete(path, h)
+	g.Delete(path, h, opts...)
 }
 
 // GroupPatch registers a typed PATCH handler on a Group.
 func GroupPatch[In any, Out any](g *Group, path string, handler func(*C[In]) (*Out, error), opts ...RouteOption) {
 	fullPath := joinPath(g.prefix, path)
 	h := buildTypedHandler[In, Out](g.app, "PATCH", fullPath, handler, opts)
-	g.Patch(path, h)
+	g.Patch(path, h, opts...)
 }

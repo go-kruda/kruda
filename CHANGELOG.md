@@ -5,6 +5,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Typed routes, including group and X variants, now honor explicit Wing
+  presets. A first asynchronous preset such as `DB` changes how Wing polls
+  and can reduce throughput on other routes. Check static response presets
+  before upgrading because they bypass the handler and middleware.
+
 ## [1.9.5] — 2026-12-26
 
 ### Check before upgrading

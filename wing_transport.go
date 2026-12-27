@@ -46,28 +46,6 @@ func (c *WingConfig) needsPool() bool {
 	return false
 }
 
-// needsAsync returns true if any route uses Pool or Spawn dispatch.
-// When true, doneCh and pipe wake are needed but LockOSThread is still safe.
-func (c *WingConfig) needsAsync() bool {
-	d := c.DefaultPreset.Dispatch
-	if d == 0 {
-		d = Inline
-	}
-	if d == Pool || d == Spawn || d == Takeover {
-		return true
-	}
-	for _, f := range c.Presets {
-		fd := f.Dispatch
-		if fd == 0 {
-			fd = Inline
-		}
-		if fd == Pool || fd == Spawn || fd == Takeover {
-			return true
-		}
-	}
-	return false
-}
-
 // Transport is the Wing async I/O transport. It pins one worker per CPU
 // (configurable via WingConfig.Workers), each running its own epoll/kqueue
 // loop on a dedicated OS thread. Implements transport.Transport and
@@ -579,7 +557,7 @@ func newWorker(id, listenFd int, cfg WingConfig, handler transport.Handler, conn
 	if cfg.ReadTimeout > 0 || cfg.WriteTimeout > 0 || cfg.IdleTimeout > 0 {
 		waitMillis = 1000
 	}
-	if err := eng.Init(engineConfig{WaitTimeoutMillis: waitMillis, RingSize: cfg.RingSize, PipeW: wakeW, EventFd: wakeR, InlineOnly: !cfg.needsAsync()}); err != nil {
+	if err := eng.Init(engineConfig{WaitTimeoutMillis: waitMillis, RingSize: cfg.RingSize, PipeW: wakeW, EventFd: wakeR}); err != nil {
 		closeFd(wakeR)
 		if wakeW != wakeR {
 			closeFd(wakeW)
@@ -1340,6 +1318,7 @@ func (w *worker) dispatchAsync(c *conn, req *wingRequest, f Preset) {
 		}
 		select {
 		case w.pool.jobs <- job:
+			w.countAsync(1)
 		default:
 			// Pool saturated. Running the handler here would block this
 			// loop's other connections for as long as the handler waits.
@@ -1362,6 +1341,7 @@ func (w *worker) dispatchAsync(c *conn, req *wingRequest, f Preset) {
 		c.keepAlive = req.keepAlive
 		c.pending++
 		directWrite := c.sendN >= len(c.sendBuf) && c.sendFileFd == 0 && c.fileStream == nil
+		w.countAsync(1)
 		w.dispatchWG.Add(1)
 		go func(req *wingRequest, fd int32, ka, directWrite bool, f Preset) {
 			defer w.dispatchWG.Done()
@@ -1429,6 +1409,7 @@ func (w *worker) dispatchAsync(c *conn, req *wingRequest, f Preset) {
 		gate := &takeoverGate{}
 		c.takeoverFile, c.takeoverGate = file, gate
 		answered := c.responses > 1 // the event loop wrote an earlier response
+		w.countAsync(1)
 		w.dispatchWG.Add(1)
 		go func() {
 			defer w.dispatchWG.Done()
@@ -1699,17 +1680,16 @@ func (w *worker) dispatchAccumulated(c *conn, req *wingRequest, f Preset) {
 	}
 }
 
-// countFileRead tells the engine that a file read started or ended. Its waits
-// must yield to other goroutines in between.
-func (w *worker) countFileRead(delta int) {
-	if e, ok := w.eng.(interface{ fileRead(delta int) }); ok {
-		e.fileRead(delta)
+// Only the loop updates this count. A takeover stays active until its connection closes.
+func (w *worker) countAsync(delta int) {
+	if e, ok := w.eng.(interface{ asyncWork(delta int) }); ok {
+		e.asyncWork(delta)
 	}
 }
 
 func (w *worker) handleDone(msg doneMsg) {
+	w.countAsync(-1)
 	if msg.readStream != nil {
-		w.countFileRead(-1)
 		c := w.conns[msg.fd]
 		if c == nil || c.fileStream != msg.readStream {
 			return
@@ -1900,7 +1880,7 @@ func (w *worker) directSend(c *conn) {
 		if stream.remaining > 0 {
 			if !stream.reading {
 				stream.reading = true
-				w.countFileRead(1)
+				w.countAsync(1)
 				n := int(min(int64(32*1024), stream.remaining))
 				if cap(stream.buf) < n {
 					stream.buf = make([]byte, n)
@@ -2037,12 +2017,6 @@ func (w *worker) retire(c *conn) {
 	}
 	w.closeAfterFinal(c)
 }
-
-// takeoverSpinReads bounds the non-blocking read attempts a Takeover keep-alive
-// loop makes before parking on the runtime netpoller. A small spin can catch an
-// already-buffered next request without a netpoller wake hop; the fallback park
-// keeps the takeover thread count low when the connection is genuinely idle.
-const takeoverSpinReads = 8
 
 // maxReusedTakeoverOut bounds what an idle Takeover connection keeps: an
 // output buffer grown past it is dropped after the write, so one large reply
@@ -2495,28 +2469,15 @@ func (w *worker) takeoverLoop(first *wingRequest, fd int32, f *os.File, g *takeo
 					goto done
 				}
 			}
-			// Adaptive spin: a few non-blocking raw reads before parking on the
-			// netpoller. Catches an already-buffered next keep-alive request
-			// without a netpoller wake hop; falls back to f.Read (park) under
-			// idle so the takeover thread-count win is preserved. The fd is owned
-			// solely by this goroutine, so a raw read cannot race the *os.File.
-			got := false
-			for s := 0; s < takeoverSpinReads; s++ {
-				sn, serr := syscall.Read(int(fd), buf[readN:])
-				if sn > 0 {
-					readN += sn
-					got = true
-					break
-				}
-				if serr == syscall.EAGAIN || serr == syscall.EINTR {
-					continue
-				}
-				// EOF (sn==0, serr==nil) or hard error: stop keep-alive.
-				keepAlive = false
-				goto done
-			}
-			if got {
+			// Try buffered input once before the netpoller checks the read deadline.
+			sn, serr := syscall.Read(int(fd), buf[readN:])
+			if sn > 0 {
+				readN += sn
 				continue
+			}
+			if serr != syscall.EAGAIN && serr != syscall.EINTR {
+				keepAlive = false // EOF or hard error
+				goto done
 			}
 			n, err := f.Read(buf[readN:])
 			if n > 0 {

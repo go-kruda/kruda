@@ -5,6 +5,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Typed routes, including group and X variants, now honor explicit Wing
+  presets. Check static response presets before upgrading because they
+  bypass the handler and middleware. On Linux, registering an async route
+  alone no longer makes Wing yield on every empty poll. Open takeover
+  connections still count as active work, including during keep-alive.
+
 ## [1.9.5] — 2026-12-26
 
 ### Check before upgrading

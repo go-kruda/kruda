@@ -27,7 +27,7 @@ func TestWingSinglePWaitDeadlineAndWake(t *testing.T) {
 	}
 	defer syscall.Close(fd)
 	e := newEngine().(*epollEngine)
-	if err := e.Init(engineConfig{EventFd: fd, InlineOnly: true}); err != nil {
+	if err := e.Init(engineConfig{EventFd: fd}); err != nil {
 		t.Fatal(err)
 	}
 	defer e.Close()
@@ -84,7 +84,7 @@ func TestWingIdleWorkersFreeTheirPs(t *testing.T) {
 			t.Fatal(err)
 		}
 		e := newEngine().(*epollEngine)
-		if err := e.Init(engineConfig{EventFd: fd, InlineOnly: true}); err != nil {
+		if err := e.Init(engineConfig{EventFd: fd}); err != nil {
 			t.Fatal(err)
 		}
 		e.epollAdd(int32(fd), epollin|epollet)
@@ -123,7 +123,7 @@ func TestWingBusyWorkerYields(t *testing.T) {
 	}
 	defer syscall.Close(fd)
 	e := newEngine().(*epollEngine)
-	if err := e.Init(engineConfig{EventFd: fd, InlineOnly: true, WaitTimeoutMillis: 1}); err != nil {
+	if err := e.Init(engineConfig{EventFd: fd, WaitTimeoutMillis: 1}); err != nil {
 		t.Fatal(err)
 	}
 	defer e.Close()
@@ -150,6 +150,16 @@ func TestWingBusyWorkerYields(t *testing.T) {
 	}
 	if wakes == 0 || empty < 2*yieldEvery {
 		t.Fatalf("expected wake events and at least two yield intervals, got %d wakes and %d empty polls", wakes, empty)
+	}
+	e.asyncWork(1)
+	for range 2 {
+		if n, err := e.Wait(events[:]); n != 0 || (err != nil && err != syscall.EINTR) || e.unyielded != 0 {
+			t.Fatalf("async poll: n=%d err=%v unyielded=%d", n, err, e.unyielded)
+		}
+	}
+	e.asyncWork(-1)
+	if n, err := e.Wait(events[:]); n != 0 || (err != nil && err != syscall.EINTR) || e.unyielded != 1 {
+		t.Fatalf("after completion: n=%d err=%v unyielded=%d", n, err, e.unyielded)
 	}
 }
 
@@ -209,30 +219,10 @@ func TestWingYieldsOnlyDuringFileReads(t *testing.T) {
 		app := New(Wing())
 		app.transport = tr
 		app.StaticFS("/assets", files)
-		var reads atomic.Int64
-		app.Get("/reads", func(c *Ctx) error { // on the worker's goroutine
-			reads.Store(int64(tr.workers[0].eng.(*epollEngine).reads))
-			return c.Text("ok")
-		})
-		app.Compile()
-		addr, stop := startSmokeApp(t, app, "/reads")
+		addr, inFlight, stop := startAsyncProbe(t, app, tr)
 		func() {
 			defer stop()
 			defer release()
-			probe, pr := framingDial(t, addr)
-			_ = probe.SetDeadline(time.Now().Add(10 * time.Second))
-			inFlight := func() int64 {
-				t.Helper()
-				if _, err := io.WriteString(probe, "GET /reads HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
-					t.Fatal(err)
-				}
-				resp, err := http.ReadResponse(pr, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				_, _ = io.Copy(io.Discard, resp.Body)
-				return reads.Load()
-			}
 			conn, br := framingDial(t, addr)
 			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 			if _, err := io.WriteString(conn, "GET /assets/asset.bin HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
@@ -262,4 +252,76 @@ func TestWingYieldsOnlyDuringFileReads(t *testing.T) {
 			}
 		}()
 	}
+}
+
+func TestWingAsyncDispatchAccounting(t *testing.T) {
+	tr := NewWingTransport(WingConfig{Workers: 1, DefaultPreset: Bolt})
+	app := New(WithTransport(tr))
+	entered := make(chan struct{}, 3)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	block := func(c *Ctx) error {
+		entered <- struct{}{}
+		<-gate
+		return c.Text("ok")
+	}
+	app.Get("/pool", block, Arrow)
+	app.Get("/spawn", block, Preset{Dispatch: Spawn})
+	app.Get("/takeover", block, Spear)
+	addr, count, stop := startAsyncProbe(t, app, tr)
+	defer stop()
+	defer release()
+	if n := count(); n != 0 {
+		t.Fatalf("registered routes without requests: %d active", n)
+	}
+	for i, path := range []string{"/pool", "/spawn", "/takeover"} {
+		conn, _ := framingDial(t, addr)
+		if _, err := io.WriteString(conn, "GET "+path+" HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-entered:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s did not start", path)
+		}
+		if n := count(); n != int64(i+1) {
+			t.Fatalf("after %s: %d active, want %d", path, n, i+1)
+		}
+	}
+	release()
+	deadline := time.Now().Add(3 * time.Second)
+	for n := count(); n != 0; n = count() {
+		if time.Now().After(deadline) {
+			t.Fatalf("after completion: %d still active", n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// Read the count on the worker goroutine while other requests are in flight.
+func startAsyncProbe(t *testing.T, app *App, tr *Transport) (string, func() int64, func()) {
+	t.Helper()
+	var active atomic.Int64
+	app.Get("/probe", func(c *Ctx) error {
+		active.Store(int64(tr.workers[0].eng.(*epollEngine).async))
+		return c.Text("ok")
+	})
+	app.Compile()
+	addr, stop := startSmokeApp(t, app, "/probe")
+	probe, br := framingDial(t, addr)
+	_ = probe.SetDeadline(time.Now().Add(10 * time.Second))
+	count := func() int64 {
+		t.Helper()
+		if _, err := io.WriteString(probe, "GET /probe HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.ReadResponse(br, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		return active.Load()
+	}
+	return addr, count, stop
 }

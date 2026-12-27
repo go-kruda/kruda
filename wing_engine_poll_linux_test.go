@@ -1,6 +1,10 @@
 package kruda
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"io"
 	"net/http"
 	"runtime"
@@ -146,6 +150,52 @@ func TestWingBusyWorkerYields(t *testing.T) {
 	}
 	if wakes == 0 || empty < 2*yieldEvery {
 		t.Fatalf("expected wake events and at least two yield intervals, got %d wakes and %d empty polls", wakes, empty)
+	}
+}
+
+// Removing Gosched alone leaves the counter in TestWingBusyWorkerYields unchanged.
+func TestWingWaitYieldsAfterReset(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "wing_engine_linux.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resets := 0
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "Wait" || fn.Recv == nil {
+			continue
+		}
+		recv := fn.Recv.List[0]
+		if types.ExprString(recv.Type) != "*epollEngine" || len(recv.Names) == 0 {
+			continue
+		}
+		counter := recv.Names[0].Name + ".unyielded"
+		for node := range ast.Preorder(fn.Body) {
+			block, ok := node.(*ast.BlockStmt)
+			if !ok {
+				continue
+			}
+			for i, stmt := range block.List {
+				reset, ok := stmt.(*ast.AssignStmt)
+				if !ok || reset.Tok != token.ASSIGN || len(reset.Lhs) != 1 ||
+					types.ExprString(reset.Lhs[0]) != counter || types.ExprString(reset.Rhs[0]) != "0" {
+					continue
+				}
+				resets++
+				if i+1 < len(block.List) {
+					next, ok := block.List[i+1].(*ast.ExprStmt)
+					if ok && types.ExprString(next.X) == "runtime.Gosched()" {
+						continue
+					}
+				}
+				t.Errorf("%s: %s = 0 must be followed by runtime.Gosched()", fset.Position(reset.Pos()), counter)
+			}
+		}
+	}
+	if resets == 0 {
+		t.Error("no unyielded reset found in (*epollEngine).Wait")
 	}
 }
 

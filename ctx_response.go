@@ -145,10 +145,20 @@ func putJSONBuf(buf *bytes.Buffer) {
 	jsonBufPool.Put(buf)
 }
 
-// jsonPooled marshals v into a pooled bytes.Buffer and writes the response.
-// The buffer is returned to the pool after the write completes.
+// jsonPooled uses the Wing response buffer when available, otherwise a pooled buffer.
+// A borrowed buffer is returned to the pool after the write completes.
 // The fasthttp path is inlined here to avoid the jsonSend function call overhead.
 func (c *Ctx) jsonPooled(v any, enc func(buf *bytes.Buffer, v any) error) error {
+	// Wing already owns a scratch buffer for the lifetime of this response.
+	if w, ok := c.writer.(interface{ ctxJSONBuffer() *bytes.Buffer }); ok {
+		if buf := w.ctxJSONBuffer(); buf != nil {
+			if err := enc(buf, v); err != nil {
+				return err
+			}
+			c.contentType = "application/json; charset=utf-8"
+			return c.sendBytes(buf.Bytes())
+		}
+	}
 	buf := jsonBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
 
@@ -263,7 +273,7 @@ func (c *Ctx) canBypassHeaderWrite(includeSecurityHeaders bool) bool {
 	if c.cacheControl != "" || c.location != "" || len(c.respHeaders) != 0 || len(c.cookies) != 0 {
 		return false
 	}
-	return !includeSecurityHeaders || c.app == nil || len(c.app.secHeaders) == 0
+	return !includeSecurityHeaders || (c.app == nil || len(c.app.secHeaders) == 0) && !c.hasWingHeaders()
 }
 
 // HTML sends an HTML response (raw string, no template).

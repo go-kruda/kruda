@@ -1389,6 +1389,14 @@ func (r *wingResponse) Header() transport.HeaderMap { r.rawHeaders = true; retur
 // ctxHeader is Header for Ctx, whose fields are clean already: Ctx checks
 // names and removes line breaks from values when they are set.
 func (r *wingResponse) ctxHeader() transport.HeaderMap { return &r.headers }
+
+// Headers set through ResponseWriter bypass Ctx. Deleting the first eight
+// can leave fields only in the overflow slice.
+func (c *Ctx) hasWingHeaders() bool {
+	r, ok := c.writer.(*wingResponse)
+	return ok && (r.headers.count != 0 || len(r.headers.extra) != 0)
+}
+
 func (r *wingResponse) Write(data []byte) (int, error) {
 	if r.jsonFast {
 		// Written after a JSON body: continue it in a buffer this response owns.
@@ -1574,6 +1582,16 @@ func (r *wingResponse) SetJSONStream(status int, enc func(buf *bytes.Buffer, v a
 	}
 	r.SetJSON(status, r.jsonBuf.Bytes())
 	return nil
+}
+
+// ctxJSONBuffer returns nil after SetJSON or SetJSONStream, because jsonBody
+// can still point into jsonBuf.
+func (r *wingResponse) ctxJSONBuffer() *bytes.Buffer {
+	if r.jsonFast {
+		return nil
+	}
+	r.jsonBuf.Reset()
+	return &r.jsonBuf
 }
 
 // Pre-computed status lines to avoid strconv per response.

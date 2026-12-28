@@ -47,3 +47,5 @@ func (t *Transport) Shutdown(_ context.Context) error { return nil }
 // RejectStats returns a zero RejectStats on this platform — the stub Wing
 // transport never accepts connections and thus never rejects them.
 func (t *Transport) RejectStats() RejectStats { return RejectStats{} }
+
+func (c *Ctx) hasWingHeaders() bool { return false }

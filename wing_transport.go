@@ -605,6 +605,9 @@ func newWorker(id, listenFd int, cfg WingConfig, handler transport.Handler, conn
 		trustProxy:      cfg.TrustProxy,
 		proxyPolicy:     transport.NewProxyPolicy(cfg.TrustedProxies),
 	}
+	if app, ok := handler.(*App); ok && app.router.advice != nil {
+		w.advisor.profile = app
+	}
 	if cfg.MaxConnsPerIP > 0 {
 		w.connsPerIP = make(map[netip.Addr]int, 64)
 	}

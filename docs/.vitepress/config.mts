@@ -60,6 +60,7 @@ export default defineConfig({
             { text: 'Wing Protocol Support', link: '/guide/wing-protocol-support' },
             { text: 'Security', link: '/guide/security' },
             { text: 'Performance', link: '/guide/performance' },
+            { text: 'Wing Performance Advisor', link: '/guide/wing-advisor' },
             { text: 'Wing Database Tuning', link: '/guide/wing-database-tuning' },
           ],
         },

@@ -5,6 +5,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Opt in to per-app Wing inline timing reports with `WithWingAdvisor()`.
+  Inspect snapshots with `kruda doctor --performance` and compare two
+  local test configurations with `kruda tune`.
+
 ### Fixed
 
 - Wing now preserves headers set through `c.ResponseWriter().Header()`

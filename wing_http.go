@@ -1584,6 +1584,16 @@ func (r *wingResponse) SetJSONStream(status int, enc func(buf *bytes.Buffer, v a
 	return nil
 }
 
+// ctxJSONBuffer returns nil after SetJSON or SetJSONStream, because jsonBody
+// can still point into jsonBuf.
+func (r *wingResponse) ctxJSONBuffer() *bytes.Buffer {
+	if r.jsonFast {
+		return nil
+	}
+	r.jsonBuf.Reset()
+	return &r.jsonBuf
+}
+
 // Pre-computed status lines to avoid strconv per response.
 var statusLines [600][]byte
 

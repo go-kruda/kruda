@@ -263,7 +263,7 @@ func (c *Ctx) canBypassHeaderWrite(includeSecurityHeaders bool) bool {
 	if c.cacheControl != "" || c.location != "" || len(c.respHeaders) != 0 || len(c.cookies) != 0 {
 		return false
 	}
-	return !includeSecurityHeaders || c.app == nil || len(c.app.secHeaders) == 0
+	return !includeSecurityHeaders || (c.app == nil || len(c.app.secHeaders) == 0) && !c.hasWingHeaders()
 }
 
 // HTML sends an HTML response (raw string, no template).

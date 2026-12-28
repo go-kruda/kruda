@@ -7,6 +7,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Wing now preserves headers set through `c.ResponseWriter().Header()`
+  before JSON, text and HTML responses, including `Retry-After` on a 429.
+
 - Typed routes, including group and X variants, now honor explicit Wing
   presets. Check static response presets before upgrading because they
   bypass the handler and middleware. On Linux, registering an async route

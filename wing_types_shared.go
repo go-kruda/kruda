@@ -31,7 +31,7 @@ type WingConfig struct {
 	IdleTimeout          time.Duration     // max time a keep-alive conn can be idle (0 = disabled)
 	BodyLimit            int               // max request body bytes (0 = disabled). Maps to a 413.
 	HeaderLimit          int               // max header bytes (0 = disabled). Maps to a 431.
-	TrustedProxies       []string          // exact proxy IP allowlist; empty trusts no peer
+	TrustedProxies       []string          // proxy IPs and CIDR ranges; empty trusts no peer
 	TrustProxy           bool              // honor forwarding only from TrustedProxies
 	MaxInflightBodyBytes int               // per-worker cap on concurrently-accumulating body bytes (0 = derived)
 	MaxConns             int               // resolved absolute total cap (0 = unlimited)

@@ -31,7 +31,7 @@ app.Use(ratelimit.ForRoute("/api/login", 5, time.Minute))
 | Window | time.Duration | time.Minute | Time window |
 | KeyFunc | func(*kruda.Ctx) string | IP-based | Custom key function |
 | Algorithm | string | "token_bucket" | Algorithm type |
-| TrustedProxies | []string | nil | Trusted proxy IPs for the limiter only; nil follows the app |
+| TrustedProxies | []string | nil | Trusted proxy IPs and CIDR ranges for the limiter only; nil follows the app |
 
 ## Client IP and trusted proxies
 
@@ -41,7 +41,11 @@ Setting `TrustedProxies` here replaces the app's list for the limiter. When the
 peer is trusted, `X-Forwarded-For` is read from right to left and stops at the
 nearest untrusted IP. Invalid or repeated
 forwarding headers fall back to the socket peer. `X-Real-IP` is used only when
-`X-Forwarded-For` is absent. Only exact IPs are supported.
+`X-Forwarded-For` is absent.
+
+Entries are IPs such as `10.0.0.1` or CIDR ranges such as `10.0.0.0/8`. Ranges
+need a Kruda core release after v1.9.4; earlier ones ignore them, so those
+proxies are not trusted.
 
 The default key is the client IP. IPv6 clients are grouped by their /64
 network, written like `2001:db8:1:2::/64`, because one subscriber usually

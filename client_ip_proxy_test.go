@@ -29,6 +29,11 @@ func TestClientIPProxyPolicyAcrossBackends(t *testing.T) {
 			{"trust flag alone", true, nil, "127.0.0.1"},
 			{"trusted", true, []string{"::ffff:127.0.0.1", "10.0.0.2"}, "192.0.2.1"},
 			{"untrusted peer", true, []string{"10.0.0.2"}, "127.0.0.1"},
+			{"trusted range", true, []string{"127.0.0.0/8", "10.0.0.0/8"}, "192.0.2.1"},
+			{"mapped range", true, []string{"::ffff:127.0.0.0/104", "10.0.0.2"}, "192.0.2.1"},
+			{"peer outside range", true, []string{"10.0.0.0/8", "::/0"}, "127.0.0.1"},
+			{"invalid range", true, []string{"127.0.0.1/8"}, "127.0.0.1"},
+			{"disabled range", false, []string{"127.0.0.0/8"}, "127.0.0.1"},
 			{"disabled", false, []string{"127.0.0.1"}, "127.0.0.1"},
 		} {
 			t.Run(backend.name+"/"+tc.name, func(t *testing.T) {

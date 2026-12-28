@@ -20,7 +20,7 @@ configuration — you keep correctness, you are just not running Wing.
 | TLS / HTTPS | via net/http | `WithTLS` auto-falls back — see [Production TLS](/guide/transport#production-tls-terminate-in-front-of-wing) |
 | HTTP/2 | via net/http | Negotiated by net/http under TLS |
 | HTTP/3 | ❌ | Cancelled from the roadmap (v1.5.0) |
-| Proxy client IPs | ✅ | `X-Forwarded-For` / `X-Real-IP` require `WithTrustProxy(true)` and an exact peer match in `WithTrustedProxies` |
+| Proxy client IPs | ✅ | `X-Forwarded-For` / `X-Real-IP` require `WithTrustProxy(true)` and a peer that matches an IP or CIDR range in `WithTrustedProxies` |
 | Accept-side DoS limits | ✅ | Connection cap, per-IP cap, accept-rate bucket (v1.4.0) |
 
 ## Deployment guidance

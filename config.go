@@ -32,7 +32,7 @@ type Config struct {
 
 	// TrustProxy enables forwarding headers only from TrustedProxies. Default: false.
 	TrustProxy        bool
-	TrustedProxies    []string // exact proxy IP allowlist; empty trusts no peer
+	TrustedProxies    []string // proxy IPs and CIDR ranges; empty trusts no peer
 	trustProxySet     bool
 	trustedProxiesSet bool
 
@@ -302,8 +302,12 @@ func WithTrustProxy(trust bool) Option {
 	return func(a *App) { a.config.TrustProxy = trust; a.config.trustProxySet = true }
 }
 
-// WithTrustedProxies sets exact proxy IPs allowed to supply forwarding headers.
-// Use WithTrustProxy(true) to enable the policy. CIDRs are not supported.
+// WithTrustedProxies sets the proxies allowed to supply forwarding headers, as
+// IPs ("10.0.0.1") or CIDR ranges ("10.0.0.0/8"). Use WithTrustProxy(true) to
+// enable the policy. Every address in a range can choose the client IP the app
+// sees, so list only networks where nothing but your proxies can connect.
+// Invalid entries are ignored, including a range with host bits set such as
+// "10.0.0.5/8".
 func WithTrustedProxies(ips ...string) Option {
 	values := append([]string(nil), ips...)
 	return func(a *App) {

@@ -44,7 +44,7 @@ ws.HandleFunc(app, "/ws", func(conn *ws.Conn) {
 
 With no `AllowedOrigins`, the origin's scheme, host and port must match the
 request. A TLS-terminating proxy can preserve the public `Host` and overwrite
-`X-Forwarded-Proto` with `https`. Configure its socket IP with
+`X-Forwarded-Proto` with `https`. Configure its socket IP or CIDR range with
 `kruda.WithTrustedProxies(...)` and enable `kruda.WithTrustProxy(true)`.
 This uses the core version that provides `Ctx.IsTrustedProxy`.
 

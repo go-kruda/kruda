@@ -147,15 +147,23 @@ When true, reads forwarding headers only from peers listed by
 func WithTrustedProxies(ips ...string) Option
 ```
 
-Sets exact IPv4 or IPv6 proxy IPs. CIDRs, zones and invalid entries are not
-trusted. Enable with `WithTrustProxy(true)`. Example:
+Sets the proxies allowed to supply forwarding headers, as IPv4 or IPv6
+addresses or CIDR ranges. Enable with `WithTrustProxy(true)`. Example:
 
 ```go
 app := kruda.New(
     kruda.WithTrustProxy(true),
-    kruda.WithTrustedProxies("10.0.0.2", "::1"),
+    kruda.WithTrustedProxies("10.0.0.0/24", "192.0.2.7", "::1"),
 )
 ```
+
+- Every address in a range can choose the client IP the app sees. List only
+  networks where nothing but your proxies can connect.
+- Invalid entries and zones are ignored and trust nobody. A range must start at
+  its network address, so `10.0.0.5/8` is ignored; write `10.0.0.0/8` or
+  `10.0.0.5`.
+- IPv4-mapped IPv6 addresses match as IPv4. An IPv6 range such as `::/0` never
+  matches an IPv4 peer.
 
 ### WithShutdownTimeout
 

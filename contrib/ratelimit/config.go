@@ -26,13 +26,14 @@ type Config struct {
 	// Default: nil (no skip).
 	Skip func(*kruda.Ctx) bool
 
-	// TrustedProxies is the list of trusted proxy IPs for the limiter only.
+	// TrustedProxies lists trusted proxies for the limiter only, as IPs
+	// ("10.0.0.1") or CIDR ranges ("10.0.0.0/8").
 	// X-Forwarded-For is only used when the request comes from a trusted proxy.
 	// Empty = use c.IP(), which follows the app's proxy settings.
 	//
-	// NOTE: Only exact IP addresses are supported (e.g., "10.0.0.1").
-	// CIDR notation (e.g., "10.0.0.0/8") is NOT supported in v1.
-	// If your proxy uses multiple IPs, list each one individually.
+	// Ranges need a Kruda core release after v1.9.4; earlier ones ignore them,
+	// so those proxies are not trusted. Invalid entries are ignored, including
+	// a range with host bits set such as "10.0.0.5/8".
 	TrustedProxies []string
 
 	// CleanupInterval is how often expired entries are removed.

@@ -121,6 +121,7 @@ type Router struct {
 	staticRoutes        [mCOUNT]map[string][]HandlerFunc // indexed by method for O(1) first lookup
 	compiled            bool
 	allowedMethodsCache map[string]string
+	advice              *wingAdvice
 }
 
 // node is a single node in the radix tree.
@@ -358,6 +359,11 @@ func (r *Router) addRoute(method, path string, handlers []HandlerFunc) {
 		panic("kruda: route path must begin with '/'")
 	}
 
+	if r.advice != nil && len(handlers) > 0 {
+		// buildChain owns a distinct slice per registration. Static shortcuts and
+		// optional parameters share that chain even when no pattern is returned.
+		r.advice.routes.Store(&handlers[0], &wingBuckets{method: method, pattern: path})
+	}
 	root, ok := r.trees[method]
 	if !ok {
 		root = &node{path: "/"}

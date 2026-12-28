@@ -2,6 +2,8 @@
 
 Kruda is designed for high-performance, low-latency, high-throughput CPU-bound routes with zero-allocation hot paths, pooled contexts, and pluggable transports.
 
+Use the [Wing Performance Advisor](./wing-advisor) to inspect inline delays and compare two running test servers with `kruda tune`.
+
 ## Transport Selection
 
 Kruda defaults to **Wing** transport on Linux for maximum performance — raw `epoll` + `eventfd`.

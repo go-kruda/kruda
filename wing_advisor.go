@@ -174,6 +174,8 @@ type advisorRouteKey struct{ method, path string }
 // process-wide advisorMaxRoutes guard bounds these per-worker maps too, and the
 // strings inside them are the shared entry's, not per-worker copies.
 type advisorCache struct {
+	profile     *App
+	timing      *wingBuckets
 	lastMethod  string
 	lastPath    string
 	total       int64
@@ -189,6 +191,9 @@ type advisorCache struct {
 func (a *advisorCache) observe(method, path string, elapsedNanos int64, explicitPreset bool) {
 	if a.lastPath != path || a.lastMethod != method {
 		a.switchRoute(method, path, explicitPreset)
+	}
+	if a.timing != nil {
+		a.timing.observe(elapsedNanos)
 	}
 	if a.last == nil {
 		return
@@ -211,6 +216,9 @@ func (a *advisorCache) observe(method, path string, elapsedNanos int64, explicit
 func (a *advisorCache) switchRoute(method, path string, explicitPreset bool) {
 	a.flush()
 	a.last = a.routeFor(method, path, explicitPreset)
+	if a.profile != nil {
+		a.timing = a.profile.wingTiming(method, path)
+	}
 	if a.last == nil {
 		// No owned copy of path to cache, and retaining the caller's would alias
 		// the read buffer. Leave the cache empty; past the route cap every

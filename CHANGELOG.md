@@ -7,15 +7,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Check before upgrading
 
-- Wing on Linux: if busy workers share their cores with other busy processes,
-  p99 latency can rise while the median falls. With 16 workers and a load
-  generator on the same 16 vCPUs, 32 clients saw p99 go from 196 to 344 µs and
-  the median from 42 to 32 µs. With 4 workers there, p99 did not rise.
-  Handlers that wait for another goroutine gained no throughput in the 16-worker
-  case: it was about 5% lower and p99 about 19% higher, in 7 of 10 rounds each.
-  `KRUDA_WORKERS` changes the number of workers.
-- Wing on Linux: when all routes run inline, a stalled client can be closed up
-  to about two seconds after its timeout instead of about one.
 - Wing starts `runtime.GOMAXPROCS(0)` workers by default instead of
   `runtime.NumCPU()`. This affects apps in a container with a CPU limit, and
   apps that set `GOMAXPROCS`, unless they set `KRUDA_WORKERS` or
@@ -42,14 +33,49 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   read once, when the app is created (`kruda.New`), so a later change to
   `GOMAXPROCS` or to the container's limit does not change it.
 
+### Added
+
+- Opt in to per-app Wing inline timing reports with `WithWingAdvisor()`.
+  Inspect snapshots with `kruda doctor --performance` and compare two
+  local test configurations with `kruda tune`.
+
 ### Changed
 
 - Wing's default worker count respects container CPU limits on Linux.
-- Wing on Linux no longer yields its thread after every empty poll when all
-  routes run inline. On a 16-vCPU host, one keep-alive client sending small
-  requests in turn gets about 45% more per second (46,400 to 68,400 with 4
-  workers). While a worker streams a file it cannot hand to `sendfile`, such as
-  one from an `embed.FS`, it still yields after each empty poll.
+
+### Fixed
+
+- Wing now preserves headers set through `c.ResponseWriter().Header()`
+  before JSON, text and HTML responses, including `Retry-After` on a 429.
+
+- Typed routes, including group and X variants, now honor explicit Wing
+  presets. Check static response presets before upgrading because they
+  bypass the handler and middleware. On Linux, registering an async route
+  alone no longer makes Wing yield on every empty poll. Open takeover
+  connections still count as active work, including during keep-alive.
+
+## [1.9.5] — 2026-12-26
+
+### Check before upgrading
+
+- Wing on Linux: if busy workers share their cores with other busy processes,
+  p99 latency can rise while the median falls. With 16 workers and a load
+  generator on the same 16 vCPUs, 32 clients saw p99 go from 196 to 344 µs and
+  the median from 42 to 32 µs. With 4 workers there, p99 did not rise.
+  Handlers that wait for another goroutine gained no throughput in the 16-worker
+  case: it was about 5% lower and p99 about 19% higher, in 7 of 10 rounds each.
+  The default is one worker per CPU, ignoring container CPU limits;
+  `KRUDA_WORKERS` changes it.
+- Wing on Linux: when all routes run inline, a stalled client can be closed up
+  to about two seconds after its timeout instead of about one.
+
+### Changed
+
+- On Linux, Wing yields less often when all routes run inline. Compared with
+  commit `1bbb632`, throughput rose from 46,400 to 68,400 requests per second
+  for one keep-alive client sending small requests sequentially to 4 workers
+  on a 16-vCPU host. While a file read is in flight, as when serving from an
+  `embed.FS` without `sendfile`, the worker still yields after every empty poll.
 
 ### Fixed
 

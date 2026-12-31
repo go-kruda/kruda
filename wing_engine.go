@@ -40,9 +40,8 @@ type engine interface {
 type engineConfig struct {
 	WaitTimeoutMillis int
 	RingSize          uint32
-	PipeW             int  // legacy (darwin)
-	EventFd           int  // eventfd for wake (linux)
-	InlineOnly        bool // no handler runs on another goroutine, so waiting need not yield to one
+	PipeW             int // legacy (darwin)
+	EventFd           int // eventfd for wake (linux)
 }
 
 // event is a completed I/O event from the kernel.

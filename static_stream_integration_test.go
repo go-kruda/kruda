@@ -112,7 +112,8 @@ func TestStaticStreamAcrossBackends(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			conn.SetDeadline(time.Now().Add(15 * time.Second))
+			// Both 16 MiB streams and /next share this deadline, even on congested race builds.
+			conn.SetDeadline(time.Now().Add(30 * time.Second))
 			io.WriteString(conn, "GET /assets/asset.bin HTTP/1.1\r\nHost: test\r\n\r\n")
 			rd := bufio.NewReader(conn)
 			first, err := http.ReadResponse(rd, nil)

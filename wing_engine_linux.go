@@ -35,8 +35,8 @@ type epollEngine struct {
 	pollFile          *os.File
 	pollConn          syscall.RawConn
 	evfd              int // eventfd for wake (replaces pipe pair)
-	inlineOnly        bool
-	reads             int // see fileRead
+	singleP           bool
+	async             int // work awaiting completion on the loop
 	wakeup            int32
 	idle              int32 // empty polls in a row
 	unyielded         int32 // empty polls since the last yield
@@ -60,12 +60,11 @@ func (e *epollEngine) Init(cfg engineConfig) error {
 	}
 	e.epfd = epfd
 	e.evfd = cfg.EventFd
-	e.inlineOnly = cfg.InlineOnly
 	if runtime.GOMAXPROCS(0) == 1 {
 		// A blocking syscall can hold the only P needed by timers and the
 		// goroutine that wakes this worker until Go reclaims it. Let Go park
 		// the worker on the epoll fd instead, if nested epoll is available.
-		e.inlineOnly = false
+		e.singleP = true
 		if syscall.SetNonblock(epfd, true) == nil {
 			e.pollFile = os.NewFile(uintptr(epfd), "wing-epoll")
 			if e.pollFile.SetReadDeadline(time.Time{}) == nil {
@@ -148,7 +147,7 @@ func (e *epollEngine) Wait(events []event) (int, error) {
 		if msec == 0 && e.idle <= 64 {
 			e.unyielded++
 			// Also yield once when about to go idle.
-			if !e.inlineOnly || e.reads > 0 || e.idle == 64 || e.unyielded >= yieldEvery {
+			if e.singleP || e.async > 0 || e.idle == 64 || e.unyielded >= yieldEvery {
 				e.unyielded = 0
 				runtime.Gosched()
 			}
@@ -341,8 +340,7 @@ func epollWait(epfd int, events []epollEvent, msec int) (int, error) {
 	return int(n), nil
 }
 
-// fileRead counts the file reads in flight. Their goroutines need the P soon.
-func (e *epollEngine) fileRead(delta int) { e.reads += delta }
+func (e *epollEngine) asyncWork(delta int) { e.async += delta }
 
 func (e *epollEngine) pollWait(events []epollEvent, ms int) (int, error) {
 	var deadline time.Time

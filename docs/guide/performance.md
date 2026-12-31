@@ -2,6 +2,8 @@
 
 Kruda is designed for high-performance, low-latency, high-throughput CPU-bound routes with zero-allocation hot paths, pooled contexts, and pluggable transports.
 
+Use the [Wing Performance Advisor](./wing-advisor) to inspect inline delays and compare two running test servers with `kruda tune`.
+
 ## Transport Selection
 
 Kruda defaults to **Wing** transport on Linux for maximum performance — raw `epoll` + `eventfd`.
@@ -342,6 +344,8 @@ app.Get("/version", func(c *kruda.Ctx) error { return c.JSON(kruda.Map{"version"
 ```
 
 These options bypass the handler, middleware, lifecycle hooks, cookies, CORS, and secure-header injection on Wing transports. Use normal handlers when a response needs application behavior. Do not use static bypass routes for fair normal-handler benchmark comparisons.
+
+See [Tuning Wing for PostgreSQL and Redis](./wing-database-tuning) for a comparison of worker counts, `GOMAXPROCS` and backend connection limits.
 
 ### Handler Pool Size
 

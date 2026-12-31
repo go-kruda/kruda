@@ -194,7 +194,7 @@ jobs:
         run: scripts/test-tag-release.sh
 
       - name: Lint (golangci-lint)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           args: --build-tags kruda_stdjson
           version: latest

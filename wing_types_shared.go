@@ -18,7 +18,7 @@ import (
 // macOS (where Wing has a real implementation); on other platforms the stub
 // transport accepts the same struct but does not act on it.
 type WingConfig struct {
-	Workers              int
+	Workers              int // event-loop workers (0 = GOMAXPROCS when the transport is built)
 	RingSize             uint32
 	ReadBufSize          int
 	MaxHeaderCount       int
@@ -43,7 +43,9 @@ type WingConfig struct {
 
 func (c *WingConfig) defaults() {
 	if c.Workers <= 0 {
-		c.Workers = runtime.NumCPU()
+		// Unlike NumCPU, GOMAXPROCS follows the container's CPU limit, so workers
+		// do not outnumber the processors that run them.
+		c.Workers = runtime.GOMAXPROCS(0)
 	}
 	if c.RingSize == 0 {
 		c.RingSize = 4096

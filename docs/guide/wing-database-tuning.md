@@ -23,6 +23,9 @@ KRUDA_WORKERS=1 GOMAXPROCS=4 ./server
 | Go execution slots | How many threads can execute Go code simultaneously across the process | `GOMAXPROCS` in the server environment |
 | Backend connections | Concurrent connections available to the application for a particular store | The database or Redis client used by the handler |
 
+The worker count defaults to `GOMAXPROCS`, so set `KRUDA_WORKERS` when you
+change `GOMAXPROCS` alone. Otherwise both change.
+
 Set the pool limit when creating the shared client. For example, with
 pgxpool v5, set `cfg.MaxConns = 8` before calling `pgxpool.NewWithConfig`.
 With go-redis v9, set both `PoolSize: 8` and `MaxActiveConns: 8` in

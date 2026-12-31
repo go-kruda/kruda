@@ -5,11 +5,43 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Check before upgrading
+
+- Wing starts `runtime.GOMAXPROCS(0)` workers by default instead of
+  `runtime.NumCPU()`. This affects apps in a container with a CPU limit, and
+  apps that set `GOMAXPROCS`, unless they set `KRUDA_WORKERS` or
+  `WingConfig.Workers`; those still win. Measured on a 4-CPU Linux host:
+
+  | CPU limit | `GOMAXPROCS` set to | Workers before | after |
+  |---|---|---|---|
+  | none | not set | 4 | 4 |
+  | 0.5, 1 or 2 CPUs | not set | 4 | 2 |
+  | 2.5 or 3 CPUs | not set | 4 | 3 |
+  | any | 1 | 4 | 1 |
+
+  Go rounds the limit up and does not go below 2 unless the machine has one
+  CPU. These follow the worker count down:
+  - `kruda.Arrow` routes: `HandlerPoolSize` defaults to the worker count and
+    applies to each worker, so going from 4 workers to 2 takes the handlers
+    that can run at once from 16 to 4. When the pool and its queue are full,
+    clients get a 503. Set `KRUDA_POOL_SIZE` if those handlers wait on I/O.
+  - `WithMaxConnsPerIP` and `MaxInflightBodyBytes` are counted per worker, so
+    the total for the whole server is lower.
+  - An inline handler that blocks holds up a larger share of connections.
+
+  To keep the old count, set `KRUDA_WORKERS` to the number of CPUs. The count is
+  read once, when the app is created (`kruda.New`), so a later change to
+  `GOMAXPROCS` or to the container's limit does not change it.
+
 ### Added
 
 - Opt in to per-app Wing inline timing reports with `WithWingAdvisor()`.
   Inspect snapshots with `kruda doctor --performance` and compare two
   local test configurations with `kruda tune`.
+
+### Changed
+
+- Wing's default worker count respects container CPU limits on Linux.
 
 ### Fixed
 
